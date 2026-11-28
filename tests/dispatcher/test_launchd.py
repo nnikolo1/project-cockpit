@@ -125,14 +125,17 @@ def test_render_with_a_projects_file_writes_the_viewer_and_the_watch_from_the_re
     link = str(tmp_path / "home" / "releases" / "cockpit" / "current")
     got = {f.name: plistlib.loads(f.read_bytes()) for f in out.glob("*.plist")}
     assert set(got) == {"com.project-cockpit.dispatcher.queue.plist", "com.project-cockpit.quota.queue.plist", "com.project-cockpit.viewer.plist",
-                        "com.project-cockpit.watch.plist"}
+                        "com.project-cockpit.watch.plist", "com.project-cockpit.token-inputs.plist"}
     assert all(p["WorkingDirectory"] == link and p["EnvironmentVariables"]["PYTHONPATH"] == link for p in got.values())
     v = got["com.project-cockpit.viewer.plist"]
     assert v["ProgramArguments"][1:] == [link + "/cockpit.py", "--projects", str(tmp_path / "projects.json"), "--token-file", str(tmp_path / "vt"),
                                          "--port", "8800"] and v["KeepAlive"] and v["RunAtLoad"]
     w = got["com.project-cockpit.watch.plist"]
     assert w["ProgramArguments"][1:] == ["-m", "ckp", "watch"] and w["StartInterval"] == 3600
-    assert capsys.readouterr().out.count("launchctl bootstrap") == 4
+    t = got["com.project-cockpit.token-inputs.plist"]   # PC-156: the inputs nothing else refreshes, well inside 24 hours
+    assert t["ProgramArguments"][1:] == [link + "/tools/token_inputs_refresh.py", "--projects-file", str(tmp_path / "projects.json")]
+    assert t["StartInterval"] <= 24 * 3600 and t["RunAtLoad"]
+    assert capsys.readouterr().out.count("launchctl bootstrap") == 5
 
 
 def test_viewer_and_watch_labels_name_another_environment():

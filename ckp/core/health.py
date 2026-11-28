@@ -24,6 +24,31 @@ def _latest_ts(text):
     return max(ts, key=_epoch) if ts else None
 
 
+USAGE_INPUTS = (("quota", "quota history"), ("transcript", "transcript usage file"), ("aggregate", "statistics cache file"),
+                ("plog", "processing log"), ("proxy", "proxy usage file"))
+NOT_STALE_WHEN_IDLE = ("proxy",)   # the proxy writes only while Workers run: idle is not stale
+
+
+def input_staleness(project, usage, now, max_h):
+    """The generalized staleness check of the token-usage inputs (standing policy: refreshed within 24 hours; PC-156): for every input of
+    `usage` ({key: text|None}, with `ages` {key: hours since its last write|None}), whichever project or file, a gap when both its last write
+    and its newest record are older than `max_h` hours (a refreshed file whose newest record is old, a day without sessions, is fresh)."""
+    ages, g = usage.get("ages") or {}, []
+    for key, label in USAGE_INPUTS:
+        if key in NOT_STALE_WHEN_IDLE:
+            continue
+        last = _latest_ts(usage.get(key)) or _latest_time(usage.get(key))
+        known = [a for a in (ages.get(key), _age_h(last, now) if last else None) if a is not None]
+        g += _stale(project, "stale", label, min(known), max_h) if known else []
+    return g
+
+
+def _latest_time(text):
+    """Newest `time` of a JSON-lines text (the processing log's key) -> ISO string, or None."""
+    ts = [r["time"] for r in _json_lines(text) or [] if _epoch(r.get("time")) is not None]
+    return max(ts, key=_epoch) if ts else None
+
+
 def _stale(project, kind, label, age, max_h, module=None):
     return [_gap(project, kind, f"{label} is older than {max_h:g} hours", module, age)] if age is not None and age > max_h else []
 
@@ -84,8 +109,7 @@ def metadata_gaps(project, now, modules, cards, metrics, usage, policies, max_ag
         last = _latest_ts(text)
         if last is None:
             add("token_usage", f"Token Usage: no {label}" if text is None else f"Token Usage: {label} has no readable record")
-        elif key != "proxy":  # the proxy runs only while tasks run: idle is not stale
-            g += _stale(project, "stale", label, _age_h(last, now), max_age_h)
+    g += input_staleness(project, usage, now, max_age_h)
     cfg, files = policies.get("config"), policies.get("files")
     if not cfg:
         add("policies", "Policies not configured (no usable `rules` in the module map)")

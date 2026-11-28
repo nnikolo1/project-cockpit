@@ -10,6 +10,7 @@ from ckp.core import usage as core_usage
 from ckp.api import cache as api_cache, context as api_context
 
 from ckp.api.result import ok
+from ckp.store import usage_inputs
 log = logging.getLogger("cockpit")
 
 
@@ -23,16 +24,14 @@ TRANSCRIPT_FILE, AGGREGATE_FILE = "transcript-usage.jsonl", "stats-cache-usage.j
 SNAPSHOT_REFRESH_FILE = "code-snapshot-refresh.json"  # the last result of tools/code_snapshot_refresh.py (card-metadata contract)
 
 
-def _usage_one(p, data_dir=None):
-    d = (data_dir or api_context.DATA_DIR) / (p.get("name") or p["repo"].split("/")[-1])
+def _inputs(p, data_dir=None):
+    """The project's token-usage inputs from where they are written now: its data folder and the queue's root (ckp.store.usage_inputs)."""
+    return usage_inputs.load(p.get("name") or p["repo"].split("/")[-1], data_dir or api_context.DATA_DIR, api_context.QUEUE_ROOT)
 
-    def goodbye_tokens(folder):  # only the task folder's name is taken from the log; the file is read inside the area
-        try:
-            t = json.loads(api_context._read_text(d / AREA_DIR / pathlib.PurePath(folder).name / "outbox" / "goodbye.json")).get("tokens")
-        except (TypeError, ValueError, AttributeError):
-            return None
-        return t if isinstance(t, int) and not isinstance(t, bool) else None
-    return core_usage.usage_report(api_context._read_text(d / USAGE_FILE), api_context._read_text(d / PLOG_FILE), goodbye_tokens, api_context._read_text(d / QUOTA_FILE))
+
+def _usage_one(p, data_dir=None, src=None):
+    src = src or _inputs(p, data_dir)
+    return core_usage.usage_report(src["proxy"], src["plog"], lambda folder: usage_inputs.goodbye_tokens(src["areas"], folder), src["quota"])
 
 
 def usage_served(p):
@@ -42,33 +41,33 @@ def usage_served(p):
 def get_usage(p, data_dir=None, projects=None, today=None):
     """The selected project's report plus `estimates` (the quota per vendor window, measured or estimated) and `monthly`: every project the Cockpit serves per month (L.monthly_by_project), from each one's
     proxy file and processing log and from the transcript and statistics-cache files of all their data folders."""
-    rep = _usage_one(p, data_dir)
+    src = _inputs(p, data_dir)
+    rep = _usage_one(p, data_dir, src)
     d = (data_dir or api_context.DATA_DIR) / (p.get("name") or p["repo"].split("/")[-1])
-    rep["sessions"] = core_usage.transcript_report(api_context._read_text(d / TRANSCRIPT_FILE), rep["quota"], api_context._read_text(d / AGGREGATE_FILE))
+    rep["sessions"] = core_usage.transcript_report(src["transcript"], rep["quota"], src["aggregate"])
     rep["heatmap"] = core_usage.heat_days(rep.get("days"), rep["sessions"])
     try:  # the plan start and the weak threshold live with the card settings (Settings > Module cards > Quota estimates)
         qs = json.loads(api_context._read_text(d / "cockpit-settings.json") or "{}")
     except ValueError:
         qs = {}
-    rep["estimates"] = core_usage.quota_estimates(api_context._read_text(d / QUOTA_FILE), api_context._read_text(d / USAGE_FILE), api_context._read_text(d / TRANSCRIPT_FILE),
-                                         qs if isinstance(qs, dict) else {})
+    rep["estimates"] = core_usage.quota_estimates(src["quota"], src["proxy"], src["transcript"], qs if isinstance(qs, dict) else {})
     ps = list((projects or api_context.PROJECTS or {p.get("name", ""): p}).values())
-    folders = [(data_dir or api_context.DATA_DIR) / (q.get("name") or q["repo"].split("/")[-1]) for q in ps]
+    srcs = [_inputs(q, data_dir) for q in ps]
     rep["monthly"] = core_usage.monthly_by_project(
         [dict(name=q.get("name") or q["repo"].split("/")[-1], dir=pathlib.Path(q["git"]).name if q.get("git") else q.get("name") or q["repo"].split("/")[-1],
-              sources=q.get("transcript_sources"), start=q.get("start_month"), usage=api_context._read_text(f / USAGE_FILE), plog=api_context._read_text(f / PLOG_FILE))
-         for q, f in zip(ps, folders)],
-        [api_context._read_text(f / TRANSCRIPT_FILE) for f in folders], [api_context._read_text(f / AGGREGATE_FILE) for f in folders],
+              sources=q.get("transcript_sources"), start=q.get("start_month"), usage=s["proxy"], plog=s["plog"])
+         for q, s in zip(ps, srcs)],
+        [s["transcript"] for s in srcs], [s["aggregate"] for s in srcs],
         today or dt.datetime.now(dt.timezone.utc).date())
-    rep["reconcile"] = _reconcile_card(d, p.get("stats_cache"))
+    rep["reconcile"] = _reconcile_card(d, p.get("stats_cache"), api_context.QUEUE_ROOT)
     return rep
 
 
-def _reconcile_card(d, cache=None):
-    """The card "How these numbers fit": tools/token_reconcile.py on the same files (local day: the server's zone); None if it fails."""
+def _reconcile_card(d, cache=None, queue_root=None):
+    """The card "How these numbers fit": tools/token_reconcile.py on the same inputs (local day: the server's zone); None if it fails."""
     try:
         R = _tool("token_reconcile")
-        return R.card(R.reconcile(R.load(d, cache)))
+        return R.card(R.reconcile(R.load(d, cache, queue_root)))
     except Exception:  # a defect of the analysis must not take the Token Usage page down
         log.exception("token reconciliation failed")
         return None
