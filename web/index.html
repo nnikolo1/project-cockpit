@@ -106,6 +106,8 @@ tr.blocked{background:var(--danger-tint)}tr.blocked td:first-child{box-shadow:in
 .heat .lg{display:flex;gap:3px;align-items:center;font-size:11px;color:var(--muted);margin-top:8px}
 .heat .lg .c{display:inline-block}
 .heat .c.nd{background:none;box-shadow:inset 0 0 0 1px var(--line)}
+.heat .g .c:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.hmtip{position:fixed;z-index:60;pointer-events:none;background:var(--ink);color:var(--surface);font-size:12px;line-height:1.45;padding:6px 8px;border-radius:6px;white-space:pre-line;max-width:340px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
 .feed{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:10px}
 .feed .e{display:grid;grid-template-columns:96px 84px 104px 1fr;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line);align-items:baseline}
 .feed .e:last-child{border-bottom:0}
@@ -937,7 +939,8 @@ function vBacklog(){
 
 /* Calendar heatmap (GitHub style): 52 weeks ending TODAY, weeks as columns, Monday first. vals {YYYY-MM-DD: n}; tip(day,n) -> hover text.
    Shades 0..4 scale to the largest day shown (same rule as shade_level in logic.py). nodata: a day absent from vals is "no data" (an
-   outlined cell, tip(day,null)), not zero (PC-106). */
+   outlined cell, tip(day,null)), not zero (PC-106). Each day cell carries its hover text in data-tip, shown at once by the page's own tooltip
+   (heatTip) on mouse hover and keyboard focus; today's cell is the one tab stop, the arrow keys move between days. */
 function shade(n,mx){return !n||n<=0||!mx?0:Math.min(4,Math.ceil(4*n/mx));}
 function heatmap(vals,tip,legend,nodata){
   const U=s=>{const x=s.split('-');return Date.UTC(+x[0],+x[1]-1,+x[2]);},iso=t=>new Date(t).toISOString().slice(0,10),DAY=864e5;
@@ -949,8 +952,8 @@ function heatmap(vals,tip,legend,nodata){
     const m=new Date(start+w*7*DAY).getUTCMonth();months+='<span>'+(m!==prev?MN[m]:'')+'</span>';prev=m;
     for(let r=0;r<7;r++){const t=start+(w*7+r)*DAY;
       if(t>t0){cells+='<i></i>';continue;}
-      const d=iso(t);if(nodata&&!(d in vals)){cells+='<i class="c nd" title="'+esc(tip(d,null))+'"></i>';continue;}
-      const n=vals[d]||0;cells+='<i class="c l'+shade(n,mx)+'" title="'+esc(tip(d,n))+'"></i>';}
+      const d=iso(t),nd=nodata&&!(d in vals),n=nd?null:vals[d]||0,x=esc(tip(d,n));
+      cells+='<i class="c '+(nd?'nd':'l'+shade(n,mx))+'" role="img" tabindex="'+(t===t0?0:-1)+'" data-tip="'+x+'" aria-label="'+x+'"></i>';}
   }
   return '<div class="heat"><div class="m">'+months+'</div><div class="g">'+cells+'</div><div class="lg">Less '+[0,1,2,3,4].map(i=>'<i class="c l'+i+'"></i>').join('')+' More'+(nodata?' &nbsp; <i class="c nd"></i> no data':'')+(legend?' &nbsp; '+legend:'')+'</div></div>';
 }
@@ -1486,6 +1489,7 @@ function render(){
   if(UI.toast)h+='<div class="toast'+(UI.toastKind?' toast-'+UI.toastKind:'')+'" role="'+(UI.toastKind?'alert':'status')+'">'+(UI.toastKind==='net'?'<b>Not reached:</b> ':'')+esc(UI.toast)
     +(UI.toastRetry?' <button class="btn small" data-act="retryact">Retry</button>':'')+(UI.toastKind==='refused'||UI.toastRetry?' <button class="btn small" data-act="toastx" aria-label="Close">×</button>':'')+'</div>';
   document.getElementById('app').innerHTML=h;
+  heatTip(document.querySelector('.heat [data-tip]:hover'));  /* a redraw replaces the cells: the tip follows the cell now under the pointer, or hides */
   if(D&&D.steerBlock)disableSteering(D.steerBlock);
   hydrate();
   QPOLL.sync();
@@ -1552,6 +1556,27 @@ document.addEventListener('toggle',function(e){if(e.target.id==='qlog')UI.qlogOp
 document.addEventListener('change',function(e){if(e.target.id==='psel')pickProject(e.target.value);
   const f=e.target.closest&&e.target.closest('[data-form=qlog]');if(f&&f.requestSubmit)f.requestSubmit();});  /* the log's selectors apply at once */
 document.addEventListener('keydown',function(e){if(e.key==='Escape'&&UI.drawer){UI.drawer=null;render();}});
+/* Heatmap tooltip (the browser's title tip is delayed, not shown on focus, and reset by every redraw): shown at once for the cell under the
+   pointer or with the focus; the arrow keys move the focus between days (Up/Down a day, Left/Right a week), Escape hides it. */
+function heatTip(el){
+  let t=document.getElementById('hmtip');
+  if(!el){if(t)t.hidden=true;return;}
+  if(!t){t=document.createElement('div');t.id='hmtip';t.className='hmtip';t.setAttribute('role','tooltip');document.body.appendChild(t);}
+  t.textContent=el.dataset.tip;t.hidden=false;
+  const r=el.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight;
+  t.style.left=Math.max(4,Math.min(r.left+r.width/2-w/2,innerWidth-w-4))+'px';
+  t.style.top=(r.top-h-6<4?r.bottom+6:r.top-h-6)+'px';
+}
+const tipCell=e=>e.target.closest&&e.target.closest('.heat [data-tip]');
+document.addEventListener('mouseover',e=>{const a=document.activeElement;heatTip(tipCell(e)||(a&&a.matches&&a.matches('.heat [data-tip]')?a:null));});
+document.addEventListener('focusin',e=>heatTip(tipCell(e)));
+document.addEventListener('focusout',()=>heatTip(null));
+document.addEventListener('scroll',()=>heatTip(null),true);
+document.addEventListener('keydown',function(e){const c=tipCell(e);if(!c)return;
+  if(e.key==='Escape'){heatTip(null);return;}
+  const k={ArrowUp:-1,ArrowDown:1,ArrowLeft:-7,ArrowRight:7}[e.key];if(!k)return;
+  const a=[...c.parentNode.children],n=a[a.indexOf(c)+k];e.preventDefault();
+  if(n&&n.dataset.tip){c.tabIndex=-1;n.tabIndex=0;n.focus();}});
 document.addEventListener('submit',async function(e){
   const f=e.target.closest('[data-form]');if(!f)return;e.preventDefault();
   const fd=new FormData(f);const k=f.dataset.k;const t=k&&byKey(D,k);const kind=f.dataset.form;
