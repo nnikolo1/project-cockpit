@@ -87,6 +87,12 @@ def create_issue(repo, title, body, labels=(), *, run=_run):
     return url
 
 
+def add_label(repo, number, label, *, run=_run):
+    """`gh issue edit --add-label`: add one label to issue `number`."""
+    run(["gh", "issue", "edit", str(number), "--repo", repo, "--add-label", label])
+    log.info("label %s added to %s#%s", label, repo, number)
+
+
 def comment_issue(repo, number, text, *, run=_run):
     """`gh issue comment`: add one comment to issue `number`."""
     run(["gh", "issue", "comment", str(number), "--repo", repo, "--body", text])

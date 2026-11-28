@@ -50,3 +50,15 @@ def test_no_release_subcommand():
 def test_main_exit_2_on_usage():
     assert cli.main(["task", "list"]) == 2
     assert core_tasks  # module imported by the CLI
+
+
+def test_release_is_a_dry_run_without_apply(capsys):
+    from tests.ckp.core.test_core_tasks import with_analysis
+    base = ["--project", "p", "--repo", "own/cockpit", "--short", "PC"]
+    run = Run([with_analysis(7, "clear")])
+    code, out = run_cli(["task", "release", "PC-7", *base], run, capsys)
+    assert code == 0 and out["data"]["applied"] is False and not any(c[:3] == ["gh", "issue", "edit"] for c in run.calls)
+    code, out = run_cli(["task", "release", "PC-7", *base, "--apply"], run, capsys)
+    assert code == 0 and out["data"]["applied"] is True and any("--add-label" in c for c in run.calls)
+    code, out = run_cli(["task", "release", "PC-8", *base], Run([node(8)]), capsys)
+    assert code == 1 and not out["ok"]

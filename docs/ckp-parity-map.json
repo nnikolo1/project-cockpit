@@ -305,6 +305,10 @@
    "target": "ckp task comment",
    "basis": "already on the new structure"
   },
+  "command:ckp task release": {
+   "target": "ckp task release",
+   "basis": "already on the new structure"
+  },
   "command:ckp task file": {
    "target": "ckp task file",
    "basis": "already on the new structure"

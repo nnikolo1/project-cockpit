@@ -1,7 +1,7 @@
-"""The task functions of one project (PC-140 slice 2, part B; contract docs/contracts/registry-interfaces.md): list, show, file, comment.
+"""The task functions of one project (PC-140 slice 2, part B; contract docs/contracts/registry-interfaces.md): list, show, file, comment, release.
 
 Thin and project-scoped over dispatcher.tasks. `project` is the project record `{"repo": "owner/name", "short": ..., ...}`; every
-GitHub call goes through the injected `run(args) -> stdout` (default: the real `gh`). `file_task` makes an embryo only; release, cancel and
+GitHub call goes through the injected `run(args) -> stdout` (default: the real `gh`). `file_task` makes an embryo only; `release_task` adds the label `released` to a clear embryo (owner, 2026-11-28); cancel and
 priority are not exposed here (they stay the owner's). Every function returns a Result `{ok, error, data}`.
 """
 import logging
@@ -88,6 +88,31 @@ def file_task(project, title, body, labels=(), *, run=_run):
         return _result(True, {"id": f"{short}-{number}" if number else None, "number": number, "url": url})
     except Exception as e:  # noqa: BLE001
         log.exception("file_task failed")
+        return _result(False, error=f"{type(e).__name__}: {e}")
+
+
+def release_task(project, task_id, apply=False, *, run=_run):
+    """Release an embryo for the interactive agent (owner, 2026-11-28): add the label `released`, nothing else (priority and deadline stay
+    the owner's). Refused unless the task is an embryo whose latest authority analysis is `clear`. A dry run unless `apply`; the result
+    holds the labels before and after."""
+    try:
+        src, short, tasks = _derived(project, run)
+        number = int(src._number(task_id))
+        t = next((t for t in tasks if t["number"] == number), None)
+        if t is None:
+            return _result(False, error=f"no task {task_id} in {project['repo']}")
+        if t["stage"] != "embryo":
+            return _result(False, error=f"{short}-{number} is {t['stage']}; only embryos can be released")
+        if t.get("analysis") != "clear":
+            return _result(False, error=f"{short}-{number}: authority analysis is {t.get('analysis') or 'not recorded'}; only a clear task can be released")
+        before = sorted(t["labels"])
+        data = {"id": f"{short}-{number}", "before": before, "after": sorted({*before, "released"}), "applied": bool(apply)}
+        if apply:
+            github.add_label(project["repo"], number, "released", run=run)
+        log.info("%s: release %s: labels %s -> %s", short, "applied" if apply else "dry run", before, data["after"])
+        return _result(True, data)
+    except Exception as e:  # noqa: BLE001
+        log.exception("release_task failed")
         return _result(False, error=f"{type(e).__name__}: {e}")
 
 

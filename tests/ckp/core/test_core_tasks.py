@@ -94,11 +94,41 @@ def test_comment_refusals():
     assert run.calls == []
 
 
-def test_no_release_cancel_or_priority_function():
-    assert not [n for n in dir(T) if any(w in n for w in ("release", "cancel", "priority"))]
+def test_no_cancel_or_priority_function_and_release_only_as_release_task():
+    """Owner, 2026-11-28: the interactive agent may release (a clear embryo); cancelling and priority stay the owner's."""
+    assert not [n for n in dir(T) if any(w in n for w in ("cancel", "priority"))]
+    assert [n for n in dir(T) if "release" in n] == ["release_task"]
 
 
 def test_file_task_refuses_the_retired_label():
     from ckp.core import tasks
     r = tasks.file_task({"repo": "o/p", "short": "p"}, "t", "b", ["interactive-only"], run=lambda a: "")
     assert not r["ok"]
+
+
+def with_analysis(n, mark, labels=()):
+    d = node(n, labels)
+    d["comments"] = {"nodes": [{"body": f"<!-- analysis: {mark} 2026-11-28 -->", "createdAt": "2026-11-28T10:00:00Z", "author": {"login": "own"}}]}
+    return d
+
+
+def test_release_dry_run_then_apply():
+    run = Run([with_analysis(5, "clear", ["author:interactive"])])
+    r = T.release_task(PROJECT, "PC-5", run=run)
+    assert r["ok"] and r["data"] == {"id": "PC-5", "before": ["author:interactive"], "after": ["author:interactive", "released"], "applied": False}
+    assert not any(c[:3] == ["gh", "issue", "edit"] for c in run.calls)
+    r = T.release_task(PROJECT, "PC-5", True, run=run)
+    assert r["ok"] and r["data"]["applied"] and ["gh", "issue", "edit", "5", "--repo", "own/cockpit", "--add-label", "released"] in run.calls
+
+
+def test_release_refused_unless_clear_embryo():
+    for n, mark, labels, why in ((1, "flagged", (), "flagged"), (2, "stale", (), "stale"), (3, None, (), "not recorded"),
+                                 (4, "clear", ("wip",), "wip")):
+        run = Run([with_analysis(n, mark, labels) if mark else node(n, labels)])
+        r = T.release_task(PROJECT, f"PC-{n}", True, run=run)
+        assert not r["ok"] and why in r["error"], r
+        assert not any(c[:3] == ["gh", "issue", "edit"] for c in run.calls)
+
+
+def test_release_unknown_task():
+    assert "no task PC-9" in T.release_task(PROJECT, "PC-9", True, run=Run([node(1)]))["error"]

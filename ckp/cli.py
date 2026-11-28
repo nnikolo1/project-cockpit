@@ -7,7 +7,7 @@
     ckp heartbeat run --job J -- COMMAND ...        (runs the command, then pings the job's check: success or fail by its exit code)
     ckp watch [--project P ...]                     (a desktop notification for each missing heartbeat or failed or stale backup)
 
-    ckp task list|show|file|comment --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
+    ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
 
 `deploy` is a dry run unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
 every applied deploy writes a line to the deploy log (<home>/deploy-log.jsonl) and pings the heartbeat job `deploy-<project>`. A new tag is
@@ -184,8 +184,12 @@ def cmd_task_comment(a, run=None):
     return _task_cmd(a, core_tasks.comment, a.id, a.text, run=run)
 
 
+def cmd_task_release(a, run=None):
+    return _task_cmd(a, core_tasks.release_task, a.id, a.apply, run=run)
+
+
 def _add_task_parsers(sub):
-    t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment").add_subparsers(dest="sub", required=True)
+    t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release").add_subparsers(dest="sub", required=True)
 
     def common(p):
         p.add_argument("--project", required=True)
@@ -210,6 +214,11 @@ def _add_task_parsers(sub):
     p.add_argument("id")
     p.add_argument("--text", required=True)
     p.set_defaults(func=cmd_task_comment)
+    p = t.add_parser("release", help="release a clear embryo (a dry run unless --apply)")
+    common(p)
+    p.add_argument("id")
+    p.add_argument("--apply", action="store_true")
+    p.set_defaults(func=cmd_task_release)
 
 
 def build_parser():
