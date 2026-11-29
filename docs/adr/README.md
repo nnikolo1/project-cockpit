@@ -25,3 +25,4 @@ Short records of why the cockpit is the way it is. One decision per file, one sc
 | [0020](0020-boot-filling-worker-privileges-tier-a.md) | Boot-filling job: worker privileges tier A (tool lists, no symlinks, role marker, rules block); what is enforced and what is not | proposed |
 | [0021](0021-ci-cd-and-artefact-store.md) | The Cockpit has a small element of CI/CD and an artefact store | accepted |
 | [0022](0022-policy-packs-and-optional-module-map.md) | Policy packs stored where Claude reads them; the module map is a setting | draft (owner thinking aloud, not decided) |
+| [0023](0023-workflow-state-in-a-database.md) | The Cockpit owns the workflow state in a database; the command line steers everything (supersedes 0001 and 0003 for workflow state) | accepted in part |

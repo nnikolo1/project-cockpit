@@ -10,6 +10,7 @@ Status: working contract for the refactoring slices (owner: "refactor the code b
 - `ckp/queue/`: today's `dispatcher/` package (core, runtime, proxy, relay, tasks, plog, host, quota, launchd, agent, note) moved over.
 - `ckp/server/`: the viewer's HTTP handlers (today's `cockpit.py`), thin: they call API functions and return their Results.
 - `ckp/cli.py`: one subcommand per API function; the command and the HTTP endpoint call the same function.
+- The page can do nothing the command line cannot (owner, 2026-11-29, [ADR 0023](../adr/0023-workflow-state-in-a-database.md)): every page action calls the function of a subcommand; a test enumerates the page's actions and fails for one with no command.
 
 ## Rules for every slice
 

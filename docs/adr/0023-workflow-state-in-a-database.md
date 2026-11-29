@@ -1,0 +1,29 @@
+# 0023. The Cockpit owns the workflow state in a database; the command line steers everything
+
+Status: accepted in part (owner, 2026-11-29); the parts still open are listed at the end
+Date: 2026-11-29
+Modules: taskqueue, internal
+Supersedes in part: [0001](0001-github-is-the-store-and-identity-provider.md) (workflow state only), [0003](0003-protected-attributes-are-labels.md) (workflow state only)
+
+## Context
+ADR 0001 kept all state in GitHub, with labels as the workflow states. In use, labels proved a poor state machine: any combination is possible, anyone with write access can set any label, labels cannot be restricted by name, reads were silently thinned (2026-11-21), and a label swap is not atomic. The same failure (an illegal state transition nobody could refuse) came back on 2026-11-21, 2026-11-25 and 2026-11-27, each time answered by one more check on top of labels. The owner's conclusion on 2026-11-29: the Cockpit is no longer a thin client over the hosting service and an agent; it owns the processing states.
+
+## Decision (owner, 2026-11-29)
+- **The Cockpit owns the workflow state of its tasks in a database**: a task's processing state, who moved it, priority and deadline, the authority analysis, and the event history of every transition. Transitions are forward-only and checked; derivable facts (merged is a fact of git, running a fact of a process) are derived, not stored.
+- **The machinery around hosting-service labels as state becomes obsolete and is removed from the codebase** (protected-label checks, the revert of unauthorised labels, label swaps, the marker comments as state), in steps, behind the task functions.
+- **The hosting service keeps the content**: task text, discussion, sub-issues, pull requests, and the classification labels (type, module) that describe content, not process. A projection of the state onto labels is optional, one-way and never read back.
+- **The forward path builds on the `ckp` architecture** ([contract](../contracts/ckp-architecture.md)), adjusting it where needed.
+- **The tool is steerable from the command line, and the page can do nothing the command line cannot** (design principle): every page action calls the same function as a `ckp` subcommand; a test enumerates the page's actions and fails for one with no command.
+- The Task Queue stays deterministic or owner-controlled; a Worker cannot manipulate it.
+
+## Consequences
+- The audit trail that ADR 0001 took from the hosting service is the database's event history; it needs a backup and the owner's approval of the schema.
+- A one-time import of today's states from the labels.
+- New work is written against the task functions (transitions), not against labels, so that the change of backend is local.
+- Rules that existed only because labels were state (the owner-proposed-labels rule for workflow state, the 10-day embryo rule's label form) are restated as rules of the store.
+
+## Not decided
+- The database technology and how roles are enforced: leaning to SQLite behind a single-writer gate that identifies callers by operating-system user, with the transition table in the database; the alternative is a client-server database. See the memo of 2026-11-28 and the design discussion of 2026-11-29.
+- Where the database lives (per environment), backup and migration, and the identity of each actor (Worker, Dispatcher, Interactive Agent, owner).
+- Whether blocker relations move into the database.
+- The order of the steps.
