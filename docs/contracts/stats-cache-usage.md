@@ -2,7 +2,7 @@
 
 A coarse backfill of the token history: the daily aggregates of the vendor coding tool's statistics cache (`stats-cache.json`) for the period before the per-message transcripts (contract [transcript-usage.jsonl](transcript-usage.md)) exist. Numbers only; nothing else of the cache is kept.
 
-Producer: `tools/stats_cache_usage.py` (arguments: `--cache FILE`, `--out FILE`, `--exact FILE` zero or more). Consumer: the Cockpit's Token Usage page.
+Producer: `tools/stats_cache_usage.py` (arguments: `--cache FILE`, `--out FILE`, `--exact FILE` zero or more). Run per project by `tools/token_inputs_refresh.py` (the job `token-inputs`, every 6 hours). Consumer: the Cockpit's Token Usage page.
 Location: `<data folder>/<project>/stats-cache-usage.jsonl` (generated, never committed, mode 0600). Each run rewrites the whole file atomically from the cache, so a run is repeatable; a missing or malformed cache leaves the file untouched.
 
 One JSON object per line, oldest day first, one line per day and model:

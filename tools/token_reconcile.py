@@ -12,7 +12,7 @@ good-bye notes' `tokens` (area/<task>/outbox/goodbye.json). Prints, as text or J
   6 the known reasons for mismatch, each "observed" (with the numbers) or "possible".
 The Cockpit's card "How these numbers fit" (Token Usage page) is computed by `reconcile()` and `sentences()` from the same files.
 
-    python3 tools/token_reconcile.py --data-dir DIR [--cache stats-cache.json] [--tz Europe/Berlin|+01:00] [--json]
+    python3 tools/token_reconcile.py --data-dir DIR [--queue-root DIR] [--cache stats-cache.json] [--tz Europe/Berlin|+01:00] [--json]
 """
 import argparse
 import datetime as dt
@@ -27,6 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import logic as L  # noqa: E402
 import stats_cache_usage as S  # noqa: E402
+from ckp.store import usage_inputs  # noqa: E402
 
 log = logging.getLogger("token_reconcile")
 
@@ -69,26 +70,19 @@ def _read(path):
         return None
 
 
-def note_tokens(data_dir, folder):
-    """The `tokens` of a task's good-bye note, read inside the data folder's area (only the folder's name is taken from the log), or None."""
-    try:
-        t = json.loads(_read(pathlib.Path(data_dir) / "area" / pathlib.PurePath(folder).name / "outbox" / "goodbye.json")).get("tokens")
-    except (TypeError, ValueError, AttributeError):
-        return None
-    return t if isinstance(t, int) and not isinstance(t, bool) else None
-
-
-def load(data_dir, cache=None):
-    """The texts of the data folder's files (None when missing), the parsed cache (None when not given or unreadable) and the note reader."""
+def load(data_dir, cache=None, queue_root=None):
+    """The texts of the project's inputs (None when missing), the parsed cache (None when not given or unreadable) and the note reader.
+    `data_dir` is the project's data folder; the inputs the one queue writes are also read from its root (ckp.store.usage_inputs)."""
     d = pathlib.Path(os.path.expanduser(str(data_dir)))
-    src = {k: _read(d / f) for k, f in FILES.items()}
+    got = usage_inputs.load(d.name, d.parent, queue_root)
+    src = dict(quota=got["quota"], proxy=got["proxy"], transcripts=got["transcript"], aggregate=got["aggregate"], plog=got["plog"])
     src["cache"] = None
     if cache:
         try:
             src["cache"] = S.records(json.loads(_read(os.path.expanduser(cache)) or "null"))
         except ValueError:
             log.warning("the statistics cache is missing or malformed; the comparison uses the backfill file only")
-    src["notes"] = lambda folder: note_tokens(d, folder)
+    src["notes"] = lambda folder: usage_inputs.goodbye_tokens(got["areas"], folder)
     return src
 
 
@@ -427,6 +421,7 @@ def text(rep):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--data-dir", required=True, help="the project's data folder (~/.local/share/project-cockpit/<project>)")
+    p.add_argument("--queue-root", help="the one Task Queue's data root (default: <home>/task-queue)")
     p.add_argument("--cache", help="the tool's statistics cache (stats-cache.json): its days that have transcripts too (numbers only)")
     p.add_argument("--tz", help="the local time zone, an IANA name or +HH:MM (default: the system's)")
     p.add_argument("--json", action="store_true", help="print the report as JSON instead of text")
@@ -436,7 +431,7 @@ def main(argv=None):
         tz = tzinfo(a.tz)
     except (ValueError, KeyError) as e:
         p.error(f"--tz: {e}")
-    rep = reconcile(load(a.data_dir, a.cache), tz)
+    rep = reconcile(load(a.data_dir, a.cache, a.queue_root), tz)
     print(json.dumps(rep, indent=1, default=str) if a.json else text(rep))
     return 0
 

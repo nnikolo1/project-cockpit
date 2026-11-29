@@ -26,7 +26,7 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import cockpit as C  # noqa: E402
 import logic as L  # noqa: E402
-from ckp.store import layout as store_layout  # noqa: E402
+from ckp.store import usage_inputs  # noqa: E402
 
 log = logging.getLogger("metadata_gaps")
 DEFAULT_PROJECTS = "~/.config/project-cockpit/projects.json"  # the example path of docs/deployment.md
@@ -46,15 +46,19 @@ def _json(path):
         return None
 
 
-def collect(p, data_dir, now):
-    """The project's files -> the arguments of logic.metadata_gaps after `project` and `now`."""
+def collect(p, data_dir, now, queue_root=None):
+    """The project's files -> the arguments of logic.metadata_gaps after `project` and `now`. The token-usage inputs are read where they are
+    written now (ckp.store.usage_inputs: the project's folder and the queue's root `queue_root`, default <data dir>/task-queue)."""
     d = pathlib.Path(data_dir) / p["name"]
     meta = pathlib.Path(p["meta"]) if p.get("meta") else d / "cardmeta"
     cfgm = _json(p["modules"]) if p.get("modules") else None
     modules = [m["id"] for m in cfgm.get("modules", [])] if isinstance(cfgm, dict) else None
     cards = {k: L.parse_card(_read(meta / f"{k}.json"), k, p["name"], now) for k in L.CARD_KINDS}
     metrics = _json(pathlib.Path(p["code"]) / "metrics.json") if p.get("code") else None
-    usage = {"quota": _read(d / C.QUOTA_FILE), "transcript": _read(d / C.TRANSCRIPT_FILE), "proxy": _read(d / C.USAGE_FILE)}
+    qroot = queue_root or pathlib.Path(data_dir) / "task-queue"
+    got = usage_inputs.load(p["name"], data_dir, qroot)
+    usage = dict(quota=got["quota"], transcript=got["transcript"], proxy=got["proxy"], aggregate=got["aggregate"], plog=got["plog"],
+                 ages=usage_inputs.inputs_age_h(usage_inputs.mtimes(p["name"], data_dir, qroot), now.timestamp()))
     files = None
     if p.get("git"):
         try:
@@ -128,7 +132,8 @@ def main(argv=None, now=None):
     ap.add_argument("--timing-limit", type=float, default=3.0, help="seconds a request may take (default: %(default)s)")
     ap.add_argument("--tool-settings", default=TOOL_SETTINGS, help="the coding tool's user settings file (default: %(default)s)")
     ap.add_argument("--min-retention-days", type=int, default=L.RETENTION_MIN_DAYS, help="shortest acceptable transcript retention (default: %(default)s)")
-    ap.add_argument("--queue-root", default=str(store_layout.QUEUE_ROOT), help="the Task Queue's data root, which holds synopsis/<project>.md (default: %(default)s)")
+    ap.add_argument("--queue-root", help="the Task Queue's data root, which holds synopsis/<project>.md and the Workers' token inputs "
+                    "(default: <data dir>/task-queue)")
     ap.add_argument("--json", action="store_true", help="print the JSON report instead of text lines")
     a = ap.parse_args(argv)
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -144,9 +149,10 @@ def main(argv=None, now=None):
     timings = time_requests(a.timing, p["name"], a.timing_limit) if a.timing else None
     settings = pathlib.Path(a.tool_settings).expanduser()
     retention = dict(path=str(settings), text=_read(settings), key=RETENTION_KEY, min_days=a.min_retention_days)
-    synopsis = dict(text=_read(pathlib.Path(a.queue_root).expanduser() / "synopsis" / f"{p['name']}.md"))
+    qroot = pathlib.Path(a.queue_root).expanduser() if a.queue_root else pathlib.Path(a.data_dir).expanduser() / "task-queue"
+    synopsis = dict(text=_read(qroot / "synopsis" / f"{p['name']}.md"))
     gaps = L.metadata_gaps(p["name"], now, max_age_h=a.max_age_hours, timings=timings, timing_limit=a.timing_limit, retention=retention, synopsis=synopsis,
-                           **collect(p, pathlib.Path(a.data_dir).expanduser(), now))
+                           **collect(p, pathlib.Path(a.data_dir).expanduser(), now, qroot))
     rep = report(p["name"], gaps, a.max_age_hours, now)
     log.info("project %s: %d gap(s)", p["name"], len(gaps))
     print(json.dumps(rep, indent=1) if a.json else text(rep))

@@ -1,5 +1,5 @@
 """The LaunchAgent property lists: the Dispatcher (3c) and the quota collector; with `--projects-file` also the viewer and the watch of the
-heartbeats and backups (PC-142), so every service definition of an environment comes from here. The proxy is started by the Dispatcher (4d).
+heartbeats and backups (PC-142) and the refresh of the token inputs (PC-156), so every service definition of an environment comes from here. The proxy is started by the Dispatcher (4d).
 
 Pure rendering (plistlib); the command line only writes the files and prints the install commands, it installs nothing.
 
@@ -129,6 +129,18 @@ def watch_plist(log_file, cockpit_dir=COCKPIT_DIR, python="python3", env=PRODUCT
                 EnvironmentVariables=_env(cockpit_dir, env), StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
 
 
+TOKEN_INPUTS_INTERVAL = 6 * 3600  # seconds: well inside the 24 hours of the standing policy on project metadata (PC-156)
+
+
+def token_inputs_plist(projects_file, log_file, cockpit_dir=COCKPIT_DIR, python="python3", env=PRODUCTION):
+    """The refresh of the token inputs nothing else refreshes (transcript usage, statistics cache) for every project of the projects file,
+    every 6 hours and at load (tools/token_inputs_refresh.py)."""
+    args = [str(python), str(pathlib.Path(cockpit_dir) / "tools" / "token_inputs_refresh.py"), "--projects-file", str(projects_file)]
+    return dict(Label=f"{PREFIX}.token-inputs" if env == PRODUCTION else f"{PREFIX}.{env}.token-inputs", ProgramArguments=args,
+                StartInterval=TOKEN_INPUTS_INTERVAL, RunAtLoad=True, WorkingDirectory=str(cockpit_dir), EnvironmentVariables=_env(cockpit_dir, env),
+                StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
+
+
 def render(argv=None):
     ap = argparse.ArgumentParser(prog="dispatcher.launchd render", description="write the LaunchAgent files; installs nothing")
     ap.add_argument("--queue", action="store_true", help="render the one job for all projects the settings list (no --project, --repo, --repo-dir)")
@@ -146,7 +158,7 @@ def render(argv=None):
                     help="absolute path of the python program the jobs run (launchd does not search PATH for it; a bare python3 is the Xcode shim); default: the python3 on PATH now")
     ap.add_argument("--release", metavar="NAME", help="start from the release link of the Cockpit's project NAME, <home>/releases/NAME/current "
                     "(replaces --cockpit-dir)")
-    ap.add_argument("--projects-file", help="the viewer's --projects file: also write the viewer and the watch jobs")
+    ap.add_argument("--projects-file", help="the viewer's --projects file: also write the viewer, the watch and the token-inputs jobs")
     ap.add_argument("--viewer-token-file", help="with --projects-file: the viewer's --token-file (default: <data dir>/token)")
     ap.add_argument("--viewer-port", type=int, default=VIEWER_PORT)
     a = ap.parse_args(argv)
@@ -178,7 +190,8 @@ def render(argv=None):
         logs = pathlib.Path(DATA_DIR)
         jobs += [viewer_plist(absolute(a.projects_file), absolute(a.viewer_token_file or logs / "token"), logs / "cockpit.log", cockpit_dir, a.python,
                               a.env, a.viewer_port),
-                 watch_plist(logs / "watch.log", cockpit_dir, a.python, a.env)]
+                 watch_plist(logs / "watch.log", cockpit_dir, a.python, a.env),
+                 token_inputs_plist(absolute(a.projects_file), logs / "token-inputs.log", cockpit_dir, a.python, a.env)]
     for plist in (jobs[1], jobs[0], *jobs[2:]):
         f = out / f"{plist['Label']}.plist"
         f.write_bytes(plistlib.dumps(plist))
