@@ -118,7 +118,7 @@ Never apply a label that the owner has not proposed himself: not a new label, no
 
 ## Some changes always need the owner's approval (constitutional, owner, 2026-11-30)
 
-Default for every project (the full text is in the constitution, section "Some changes always need the Owner's approval"): DDL (any change to database structure), configuration (settings and configuration files of the project, its jobs, the hosting service and the assistant), the constitution, the instruction files and the other policy documents are always approved by the owner, explicitly and on the task, before they are merged, applied or deployed; no agent, Worker or automation approves them. The assistant changes them only on the owner's explicit instruction. How it is policed is for the project's policy harness and merge checklist.
+Default for every project (the full text is in the constitution, section "Some changes always need the Owner's approval"): DDL (any change to the structure of a table, a new or dropped table, and the migration that carries it; indexes, triggers and views are exempt as long as they do not change what the data means), configuration (settings and configuration files of the project, its jobs, the hosting service and the assistant), the constitution, the instruction files and the other policy documents are always approved by the owner, explicitly and on the task, before they are merged, applied or deployed; no agent, Worker or automation approves them. The assistant changes them only on the owner's explicit instruction. How it is policed is for the project's policy harness and merge checklist.
 
 ## No underground scripts (standing rule, owner, 2026-11-27)
 

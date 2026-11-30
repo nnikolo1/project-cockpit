@@ -164,7 +164,7 @@ Any helper script the assistant creates ad hoc becomes part of the git repositor
 ## Some changes always need the Owner's approval (standing rule, owner, 2026-11-30)
 
 These changes are always approved by the Owner, explicitly and on the task, before they are merged, applied or deployed: no agent, Worker or automation approves them, whatever the project:
-- DDL: any change that creates, alters or drops database structure;
+- DDL: any change to the structure of a table (columns, constraints), a new or dropped table, and the migration code that carries it; indexes, triggers and views are decided without supervision (scope amendment, owner, 2026-11-20, which stands, owner, 2026-11-30), provided a trigger or view does not change what the data means;
 - configuration: settings and configuration files, of the Cockpit, of its jobs and of the hosting service, and of the assistant;
 - the constitution, the instruction files (`CLAUDE.md`) and the other policy documents (ADRs, owner defaults, specifications).
 
