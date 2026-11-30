@@ -3,6 +3,8 @@
 Status: accepted
 Date: 2026-11-17
 
+Terminology (2026-11-30): this record uses the roles of 2026-11-17. The Manager is now the Owner. The Orchestrator was split: the assignment of tasks is the Dispatcher (deterministic); filing, release on the Owner's decision and merging are the Interactive Agent. The actors are the Owner, the Interactive Agent and the Worker (the Non-Deterministic Trinity) and the Dispatcher; see the constitution and ADR 0023.
+
 ## Context
 The constitution wants the write rules of the Manager, Orchestrator and Workers enforced by identity and access control, not by instruction. GitHub gives no per-label permission (0003), the cockpit stores nothing (0001) and acts as the `gh` login (0004).
 

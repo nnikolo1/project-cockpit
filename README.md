@@ -8,8 +8,8 @@ More: [task queue](docs/screens/backlog.png), [timeline](docs/screens/timeline.p
 
 ## The opinion
 - States: embryo, released, WIP, unmerged, failed, merged (the last four are labels the Dispatcher sets); cancelled is a separate marker.
-- Only the Manager releases, prioritises, sets deadlines or cancels.
-- Deadlines are optional: set by the Manager, or inherited from the parent or module.
+- Only the Owner prioritises, sets deadlines or cancels; the Owner releases a task by hand, through the page, the command line or the Interactive Agent.
+- Deadlines are optional: set by the Owner, or inherited from the parent or module.
 - Priority is P1-P3.
 - Blockers and priority are always visible.
 
@@ -42,7 +42,7 @@ It asks only what it cannot know, each question with a default (Enter accepts it
 7. Upgrade: `git pull --ff-only` and restart; uninstall: unload the jobs, delete the data folder.
 
 By hand, with the reason:
-- `gh auth login` as the Manager, and the model credential (`claude setup-token`, the token saved in a 0600 file): account and token creation, the owner's secrets; no tool creates them.
+- `gh auth login` as the Owner, and the model credential (`claude setup-token`, the token saved in a 0600 file): account and token creation, the owner's secrets; no tool creates them.
 - Installing Python, git, `gh` and Apple's `container` tool: software outside this repository, which the installer may not install (task PC-100, analysis); it names the command. Open task: to be filed (PC-100 note).
 - The Workers' image (`container build`, needs the Alpine `claude` binary, which is not committed), the status-line script that feeds the quota collector, `"cleanupPeriodDays": 3650` in the tool settings (the self-test reports it), and adding a project to the Task Queue's settings (`projects`, docs/deployment.md 5a): open task: to be filed (PC-100 note).
 
@@ -126,7 +126,7 @@ A change is flagged when it carries a Co-Authored-By trailer or bot author, or i
 **Compliance** (top of the Policies section): a card per project with the number of open violations, a link to its current compliance report `docs/compliance/compliance-report.md` (served at `/compliance-report?project=NAME`) and its date, or "never run"; below, every open violation of every project (file, quoted passage, constitutional rule, reason), highlighted until a later report no longer lists it. The Cockpit's "Needs you" strip shows the selected project's count. The page never writes a policy file. Unless `--read-only`, **Run compliance check** (two clicks, the second confirms naming the project) starts the project's `compliance` command (project key, or `--compliance`; needs `git`) detached in the clone, one run at a time per project; the page polls its state. `GET /api/compliance` serves all projects. Report format, command and run record: [docs/contracts/compliance-report.md](docs/contracts/compliance-report.md).
 
 ## How it works
-- GitHub is the store; labels carry the protected state (`released`, `P1`-`P3`, `due:DATE`, `cancelled`), counted only if the Manager set them.
+- GitHub is the store; labels carry the protected state (`released`, `P1`-`P3`, `due:DATE`, `cancelled`), counted only if the Owner set them (ADR 0023 moves the workflow state into a database).
 - One `gh` call per action. Actions are enabled unless started with `--read-only`.
 - Acts as your `gh` login; stores no token.
 
@@ -136,7 +136,7 @@ A change is flagged when it carries a Co-Authored-By trailer or bot author, or i
 - Reads the last 100 label events and 10 comments per issue.
 
 ## Deployment
-Running it as a service and separating Manager, Orchestrator and Worker, with what is and is not enforced: [docs/deployment.md](docs/deployment.md).
+Running it as a service and separating the Owner, the Interactive Agent and the Worker, with what is and is not enforced: [docs/deployment.md](docs/deployment.md).
 
 ## Decisions and notes
 - Architecture decisions: [docs/adr](docs/adr/README.md).
