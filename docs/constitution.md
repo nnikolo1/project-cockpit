@@ -161,6 +161,11 @@ Any helper script the assistant creates ad hoc becomes part of the git repositor
 - **Live configuration outside git** (for example the queue's `dispatcher-settings.json`) changes only through a tool or the Settings page, with the before and after values logged; never by a shell substitution or an inline program.
 - The boundary applies to every script and command the assistant runs, in the main session and in sub-agents; a sub-agent's brief carries it (the rule is also in the contract of every refactoring slice). A generator a sub-agent used is committed under `tools/` with tests before its branch is merged, and a branch that refers to a scratchpad or `/tmp` path is not merged; this is checked before the merge (the merge-run tool checks it when it exists).
 
-## DDL needs the Owner's approval (standing rule, owner, 2026-11-30)
+## Some changes always need the Owner's approval (standing rule, owner, 2026-11-30)
 
-A change that creates, alters or drops database structure (DDL) is always approved by the Owner, explicitly and on the task, before it is merged, applied or deployed: no agent, Worker or automation approves it, whatever the project. How the rule is policed is for the policy harness and the merge checklist (a deterministic check of a diff for DDL statements), not for this text (owner, 2026-11-30).
+These changes are always approved by the Owner, explicitly and on the task, before they are merged, applied or deployed: no agent, Worker or automation approves them, whatever the project:
+- DDL: any change that creates, alters or drops database structure;
+- configuration: settings and configuration files, of the Cockpit, of its jobs and of the hosting service, and of the assistant;
+- the constitution, the instruction files (`CLAUDE.md`) and the other policy documents (ADRs, owner defaults, specifications).
+
+The Interactive Agent changes them only on the Owner's explicit instruction. How the rule is policed, and which paths count as configuration or policy, is for the policy harness and the merge checklist (a deterministic check of a diff), not for this text (owner, 2026-11-30).
