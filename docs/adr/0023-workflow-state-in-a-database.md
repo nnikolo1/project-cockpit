@@ -15,6 +15,7 @@ ADR 0001 kept all state in GitHub, with labels as the workflow states. In use, l
 - **The forward path builds on the `ckp` architecture** ([contract](../contracts/ckp-architecture.md)), adjusting it where needed.
 - **The tool is steerable from the command line, and the page can do nothing the command line cannot** (design principle): every page action calls the same function as a `ckp` subcommand; a test enumerates the page's actions and fails for one with no command.
 - The Task Queue stays deterministic or owner-controlled; a Worker cannot manipulate it.
+- **Tasks are filed by and through the Interactive Agent only** (owner, 2026-11-30). For a coding task it checks, in the same step, compatibility with the ADRs, the policies and the existing code, and records the result as an analysis (an entity of its own, many per task). A task is released by hand, by the Owner through the page or the command line, or by the Interactive Agent; **the Interactive Agent refuses to release a task that fails the check**. A task made elsewhere (for instance on the hosting service's own page) is an embryo with no analysis and cannot be released until it has one.
 
 ## Consequences
 - The audit trail that ADR 0001 took from the hosting service is the database's event history; it needs a backup and the owner's approval of the schema.
