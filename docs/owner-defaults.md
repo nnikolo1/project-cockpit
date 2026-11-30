@@ -116,6 +116,10 @@ Every turn ends in a way that makes it abundantly clear whether the assistant is
 Never apply a label that the owner has not proposed himself: not a new label, not an existing one the owner did not name for that purpose (owner, 2026-11-25, standing rule; applies to all projects at all times). Occasion: the assistant had applied the label `interactive-only` on its own initiative; it was removed and can no longer be set.
 
 
+## Some changes always need the owner's approval (constitutional, owner, 2026-11-30)
+
+Default for every project (the full text is in the constitution, section "Some changes always need the Owner's approval"): DDL (any change to database structure), configuration (settings and configuration files of the project, its jobs, the hosting service and the assistant), the constitution, the instruction files and the other policy documents are always approved by the owner, explicitly and on the task, before they are merged, applied or deployed; no agent, Worker or automation approves them. The assistant changes them only on the owner's explicit instruction. How it is policed is for the project's policy harness and merge checklist.
+
 ## No underground scripts (standing rule, owner, 2026-11-27)
 
 Default for every project (the full text and the boundary are in the constitution, section "No underground scripts"): any helper script the assistant creates ad hoc is part of the project's git repository; read-only inspection may be a one-liner; anything that changes state or decides something is a committed, tested tool run as a dry run first, and bulk work (more than 5 issues or files, or any label or state change across several tasks) shows its plan to the owner before it applies, except that a single command changing one item may be inline only if no committed tool covers the action, it is not bulk, the change is logged with before and after, and the second time the same inline action is needed it becomes a tool; live configuration outside git changes only through a tool or the Settings page with before and after logged (owner, 2026-11-27, standing rule).
