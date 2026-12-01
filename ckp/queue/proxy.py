@@ -25,6 +25,8 @@ DROP_RESPONSE = {"transfer-encoding", "connection", "content-length", "content-e
 OAUTH_BETA = "oauth-2025-04-20"
 SOCKET_PATH_LIMIT = 104
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+REFUSAL_STATUS = 429                   # PC-167: the vendor's rate-limit or quota-exhausted answer
+REFUSAL_ERROR = "rate_limit_error"     # the error type of that answer, whatever its status
 
 
 def https_upstream(method, path, headers, body):
@@ -80,20 +82,36 @@ class Usage:
         self.totals = {}
         self._lock = threading.Lock()
 
-    def add(self, label, usage, ratelimit=None):
+    def add(self, label, usage, ratelimit=None, refused=None):
+        """refused (PC-167): {"status", "error"?, "retry_after"?} when the vendor refused the request; such a line counts no tokens."""
         with self._lock:
-            t = self.totals.setdefault(label, dict.fromkeys(USAGE_FIELDS, 0))
-            for k in USAGE_FIELDS:
-                t[k] += usage.get(k) or 0
+            if not refused:
+                t = self.totals.setdefault(label, dict.fromkeys(USAGE_FIELDS, 0))
+                for k in USAGE_FIELDS:
+                    t[k] += usage.get(k) or 0
             if self.path:
                 with open(self.path, "a") as f:
                     f.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "worker": label, **{k: usage.get(k) or 0 for k in USAGE_FIELDS},
-                                        **({"ratelimit": ratelimit} if ratelimit else {})}) + "\n")
+                                        **({"ratelimit": ratelimit} if ratelimit else {}), **({"refused": refused} if refused else {})}) + "\n")
 
 
 def ratelimit_headers(headers):
     """Only the response headers whose name contains 'ratelimit' (case-insensitive), as {name: value}; nothing else is recorded."""
     return {k: v for k, v in headers if "ratelimit" in k.lower()}
+
+
+def refusal(status, headers, raw):
+    """PC-167: {"status", "error"?, "retry_after"?} when the upstream answer is a refusal (a 429, or an error of type rate_limit_error), else None."""
+    error = None
+    try:
+        e = json.loads(raw.decode("utf-8", "replace")).get("error")
+        error = e.get("type") if isinstance(e, dict) else None
+    except (ValueError, AttributeError):
+        pass
+    if status != REFUSAL_STATUS and error != REFUSAL_ERROR:
+        return None
+    retry = next((v for k, v in headers if k.lower() == "retry-after"), None)
+    return {"status": status, **({"error": error} if error else {}), **({"retry_after": retry} if retry else {})}
 
 
 def make_handler(token, workers, usage, upstream):
@@ -147,6 +165,9 @@ def make_handler(token, workers, usage, upstream):
                 u = extract_usage(bytes(seen))
                 if u:
                     usage.add(label, u, ratelimit_headers(resp_headers))
+            elif status != 200 and (r := refusal(status, resp_headers, bytes(seen))):
+                log.warning("refused POST %s worker=%s: %s", path, label, r)
+                usage.add(label, {}, ratelimit_headers(resp_headers), refused=r)
 
         do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = handle_any
 

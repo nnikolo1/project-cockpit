@@ -141,6 +141,17 @@ class GitHubTasks:
         self.gh(args)
         log.info("%s: %s -> %s", task_id, current or "no state label", state)
 
+    def requeue(self, task_id):
+        """PC-167, the seam the workflow store (ADR 0023) replaces: the task goes back to released by losing its transient state label
+        (wip, unmerged); its release itself is untouched and no failure is recorded. A task in merged or failed is not moved (2c)."""
+        n = self._number(task_id)
+        have = {l["name"] for l in json.loads(self.gh(["issue", "view", n, "-R", self.repo, "--json", "labels"]))["labels"]}
+        if final := [s for s in FINAL if s in have]:
+            raise ValueError(f"{task_id} is {final[0]}: only the owner or an interactive agent changes it")
+        if gone := [s for s in STATES if s in have]:
+            self.gh(["issue", "edit", n, "-R", self.repo, *[a for s in gone for a in ("--remove-label", s)]])
+        log.info("%s: %s -> released", task_id, ", ".join(gone) or "no state label")
+
     def reconcile_wip(self, running):
         """PC-98: a task labelled `wip` that no running Worker holds is `unmerged` when its branch is in the task repository, otherwise `failed`;
         a closed issue loses a stale `wip` label. `running`: the task ids the Dispatcher's Workers hold. -> list of (task id, what was done)."""
@@ -216,6 +227,9 @@ class ProjectsTasks:
 
     def set_state(self, task_id, state):
         self._source(task_id).set_state(task_id, state)
+
+    def requeue(self, task_id):
+        self._source(task_id).requeue(task_id)
 
     def fetch_branch(self, task_id, bundle_path, branch):
         self._source(task_id).fetch_branch(task_id, bundle_path, branch)

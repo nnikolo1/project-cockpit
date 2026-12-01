@@ -6,7 +6,7 @@ Deterministic code on the host. launchd starts one firing every 2 minutes (3c):
 
 A firing (1) reads the settings, (2) looks after the running Workers (WIP on `started`, results, runaway and
 start checks), (3) starts at most one new Worker, up to the ceiling (`workers`), when the host readings are under their thresholds
-(PC-95, adaptive number of Workers), unless it must skip (proxy/container/relay, egress),
+(PC-95, adaptive number of Workers), unless it must skip (proxy/container/relay, egress) or a refusal pause holds it (PC-167),
 (4) writes the heartbeat line. The tasks, the processing log, the container and every probe are injected.
 """
 import argparse
@@ -14,6 +14,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import socket as socketlib
@@ -34,7 +35,11 @@ DEFAULTS = {                        # 6a: the spec's values, used when the file 
     "runaway_minutes": 40, "idle_minutes": 20, "start_minutes": 1,
     # PC-95: `workers` is the ceiling; another Worker starts only while every reading is on the right side of its threshold (3n: disk)
     "hold_pressure_level": 2, "max_swap_gib": 8, "min_free_memory_gib": 2, "min_free_disk_gib": 10, "max_container_memory_percent": 85,
+    # PC-167: after the vendor refused a Worker (rate limit, quota) no Worker starts for the pause; a task refused this often in a row fails
+    "refusal_pause_minutes": 30, "refusal_max_in_a_row": 3,
 }
+# PC-167 fallback when the proxy saw no request of the Worker: the coding tool's own error line for a refusal in the Worker's output
+REFUSAL_OUTPUT = re.compile(r"API Error:[^\n]*(\(429\)|\b429\b|rate.limit|usage limit)", re.IGNORECASE)
 PRESSURE_LEVELS = {"normal": 1, "warn": 2, "critical": 4}   # the host's memory pressure words (dispatcher.host) as levels
 # PC-67: the projects the queue serves, [{"short", "repo", "repo_dir", "first"?}]; a list, so not one of the Settings page's numeric DEFAULTS.
 # Absent or unusable = no key in the loaded settings = the one project of the command line (today's behaviour).
@@ -129,6 +134,10 @@ def admission(r, s):
     return not held, ", ".join(seen), "; ".join(held)
 
 
+def _hm(t):
+    return time.strftime("%H:%M", time.localtime(t))
+
+
 # --- ranking (3a) --------------------------------------------------------------------------------------------
 def rank_key(t):
     """P1 first (no label counts as P2), then the deadline, then what it unblocks, then must before nice."""
@@ -194,6 +203,7 @@ class Probes:
     commits_ahead: object = None        # (repo, task_id) -> int, commits of worker/<task-id> beyond main (3e)
     heartbeat_parts: object = None      # () -> dict of the host and container readings (3g)
     resources: object = None            # () -> {"pressure", "swap", "free_memory", "container"} for `admission` (PC-95); None = all unknown
+    refusal: object = None              # PC-167: (user, since) -> `read_refusal`'s verdict; None (or no probe) = the proxy cannot tell
 
 
 @dataclass
@@ -223,6 +233,66 @@ class Dispatcher:
         self.tasks.set_state(tid, "failed")
         self.plog.failure(tid, w["folder"], reason)
         st["workers"].pop(user, None)
+        st.get("refusals", {}).pop(tid, None)
+
+    # -- a refusal by the vendor (PC-167) --
+    def _refused(self, user, w):
+        """{"at"?, "reason", "reset"?} when the vendor refused the run, else None. The proxy's record of the Worker's last request since its
+        launch decides; only when the proxy cannot tell does the Worker's own output decide, and the reason says so."""
+        seen = self.probes.refusal(user, w["launched"]) if self.probes.refusal else None
+        if seen is not None:
+            return seen or None
+        tail = getattr(self.runtime, "worker_output_tail", lambda t, **kw: "")(w["task_id"], **self._kw(w))
+        m = REFUSAL_OUTPUT.search(tail or "")
+        return {"reason": f"refused, read from the Worker's output (the proxy saw no request): {m.group(0)[:200]}"} if m else None
+
+    def _end_without_note(self, st, user, w, reason):
+        """The run ended, or was killed, with no usable note: a refusal requeues the task (fails it the Nth time in a row) and starts the
+        pause; anything else fails it as before."""
+        r = self._refused(user, w)
+        if r is None:
+            return self._fail(st, user, w, reason)
+        tid = w["task_id"]
+        self._pause(st, r)
+        n = st.get("refusals", {}).get(tid, 0) + 1
+        log.warning("task %s refused (%d in a row): %s", tid, n, r["reason"])
+        if n >= self.settings["refusal_max_in_a_row"]:
+            return self._fail(st, user, w, "refused repeatedly")
+        self._requeue(st, user, w, r["reason"])
+        st.setdefault("refusals", {})[tid] = n
+
+    def _requeue(self, st, user, w, reason):
+        """The one place a task goes back to released: its transient state label goes (`tasks.requeue`, the seam that the workflow store of
+        ADR 0023 replaces), its folder goes so that 3m does not skip it, no failure is recorded, the processing log records `refused`."""
+        tid = w["task_id"]
+        tail = getattr(self.runtime, "worker_output_tail", lambda t, **kw: "")(tid, **self._kw(w))
+        log.warning("task %s requeued: %s%s", tid, reason, f" | Worker output: {tail}" if tail else "")   # the folder goes; its output stays here
+        self.tasks.requeue(tid)
+        getattr(self.runtime, "discard_task", lambda t, **k: None)(tid, **self._kw(w))
+        self.plog.event(tid, w["folder"], "refused", reason)
+        st["workers"].pop(user, None)
+
+    def _pause(self, st, r):
+        """No Worker starts for `refusal_pause_minutes` after a refusal; a refusal inside the pause does not extend it. When the vendor's reading
+        says the window resets earlier, the pause ends then."""
+        now = self.probes.now()
+        if self._paused(st, now):
+            return
+        until = now + self.settings["refusal_pause_minutes"] * 60
+        if isinstance(r.get("reset"), (int, float)) and now < r["reset"] < until:
+            until = r["reset"]
+        st["pause"] = {"at": r.get("at") or now, "until": until, "reason": r["reason"]}
+        log.warning("refused: no Worker starts until %s", _hm(until))
+
+    @staticmethod
+    def _paused(st, now):
+        """The pause in force at `now`, or None (an ended pause is removed)."""
+        p = st.get("pause")
+        if isinstance(p, dict) and isinstance(p.get("until"), (int, float)) and now < p["until"]:
+            return p
+        if st.pop("pause", None) is not None:
+            log.info("the refusal pause has ended")
+        return None
 
     def _last_record(self, user, w):
         """3o: the proxy's last request for this Worker, else its transcript's mtime, else the launch time."""
@@ -274,13 +344,13 @@ class Dispatcher:
                 continue
             log.warning("killing %s (task %s, pid %s): %s", user, w["task_id"], w["pid"], why)
             self.runtime.kill(w["pid"])
-            self._fail(st, user, w, why)
+            self._end_without_note(st, user, w, why)
 
     def _finish(self, st, user, w, note, reason):
         """3e: the process has ended; unmerged if the bundle holds a commit and the Worker did not give up, else failed."""
         tid = w["task_id"]
         if note is None:
-            return self._fail(st, user, w, reason)
+            return self._end_without_note(st, user, w, reason)
         try:
             self.tasks.fetch_branch(tid, self.runtime.bundle_path(tid, **self._kw(w)), f"worker/{tid}")
             ahead = self.probes.commits_ahead(w["repo"], tid)
@@ -295,6 +365,7 @@ class Dispatcher:
         self.plog.event(tid, w["folder"], "unmerged")
         log.info("task %s is unmerged (%d commits on worker/%s)", tid, ahead, tid)
         st["workers"].pop(user, None)
+        st.get("refusals", {}).pop(tid, None)
 
     # -- starting a Worker (3a, 3c, 3k, 3n, 3p, 4s) --
     def start(self, st):
@@ -408,6 +479,9 @@ class Dispatcher:
                 did = "skipped: interval"
                 log.info("firing skipped: interval (%d s since the last firing, setting %s min)", now - last,
                          self.settings["interval_minutes"])
+            elif p := self._paused(st, now):
+                did = f"held: refused at {_hm(p['at'])}, pausing until {_hm(p['until'])}"
+                log.warning("no Worker started: %s", did)
             else:
                 try:
                     did = self.start(st)
@@ -485,6 +559,57 @@ def read_proxy_last(path):
     except OSError:
         pass
     return last
+
+
+def _epoch(v):
+    """A reset reading as epoch seconds: a number (epoch seconds) or an ISO time; None if neither."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        pass
+    try:
+        t = dt.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).timestamp()
+    except ValueError:
+        return None
+
+
+def refusal_reset(at, refused, ratelimit):
+    """When the vendor says its window resets: `retry-after` (seconds after the refusal), else the latest `*-reset` rate-limit header; None if absent."""
+    try:
+        return at + float(refused["retry_after"])
+    except (KeyError, TypeError, ValueError):
+        pass
+    resets = [e for k, v in (ratelimit or {}).items() if k.lower().endswith("-reset") and (e := _epoch(v)) is not None]
+    return max(resets) if resets else None
+
+
+def read_refusal(path, label, since):
+    """PC-167: the proxy's verdict on a Worker's run, from its JSONL usage file. The Worker `label`'s last recorded request at or after `since`
+    (epoch seconds) -> {"at", "reason", "reset"?} when the vendor refused it; False when it was answered; None when the proxy recorded no
+    request of the run (it cannot tell)."""
+    last = None
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                    t = dt.datetime.fromisoformat(rec["ts"]).timestamp()
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                if rec.get("worker") == label and t >= since - 1 and (last is None or t >= last[0]):  # `ts` is whole seconds
+                    last = (t, rec)
+    except OSError:
+        return None
+    if last is None:
+        return None
+    t, rec = last
+    r = rec.get("refused")
+    if not isinstance(r, dict):
+        return False
+    reset = refusal_reset(t, r, rec.get("ratelimit"))
+    why = ", ".join(str(x) for x in (r.get("status"), r.get("error")) if x)
+    return {"at": t, "reason": f"refused by the vendor ({why}), seen by the proxy", **({"reset": reset} if reset else {})}
 
 
 def commits_ahead(repo, task_id):
@@ -637,7 +762,8 @@ def main(argv=None):
         stop_proxy=lambda pid: stop_proxy(pid, a.socket),
         commits_ahead=commits_ahead,
         heartbeat_parts=lambda: host_readings(a.area, runtime),
-        resources=lambda: resource_readings(runtime))
+        resources=lambda: resource_readings(runtime),
+        refusal=lambda user, since: read_refusal(a.usage_file, user, since))
     tasks, projects, first = build_tasks(s, a.repo, a.repo_dir, make_gh(a.gh, a.call_timeout), make_git(a.git, a.call_timeout))
     project_of = None
     if projects:
