@@ -9,6 +9,7 @@
     ckp watch [--project P ...]                     (a desktop notification for each missing heartbeat or failed or stale backup)
 
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
+    ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
 
 `deploy` is a dry run unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
 every applied deploy writes a line to the deploy log (<home>/deploy-log.jsonl) and pings the heartbeat job `deploy-<project>`. A new tag is
@@ -28,6 +29,7 @@ from ckp.adapters.deploy import GitDeployAdapter
 from ckp.adapters import browser, notify
 from ckp.core import deploy as core_deploy
 from ckp.core import environments as core_environments
+from ckp.core import legacy_tasks
 from ckp.core import monitor
 from ckp.core import projects as core_projects
 from ckp.core import tasks as core_tasks
@@ -228,6 +230,25 @@ def cmd_task_close(a, run=None):
     return _task_cmd(a, core_tasks.close_task, a.id, a.apply, run=run)
 
 
+def cmd_task_export_legacy(a, run=None):
+    """PC-163: the existing tasks as plain records (JSON) to --out or standard output; the counts per stage on standard error. Read-only."""
+    proj = _task_project(a)
+    if proj is None:
+        return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
+    try:
+        records = legacy_tasks.read_legacy(proj, **({"run": run} if run else {}))
+    except legacy_tasks.LegacyReadError as e:
+        return _out({"ok": False, "error": str(e), "data": None})
+    text = json.dumps(records, indent=2, sort_keys=True) + "\n"
+    if a.out:
+        pathlib.Path(a.out).write_text(text)
+    else:
+        sys.stdout.write(text)
+    counts = legacy_tasks.stage_counts(records)
+    sys.stderr.write(f"{len(records)} task(s): " + ", ".join(f"{s} {n}" for s, n in counts.items()) + "\n")
+    return 0
+
+
 def _add_task_parsers(sub):
     t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, cancel, close").add_subparsers(dest="sub", required=True)
 
@@ -266,6 +287,10 @@ def _add_task_parsers(sub):
         p.add_argument("id")
         p.add_argument("--apply", action="store_true")
         p.set_defaults(func=fn)
+    p = t.add_parser("export-legacy", help="the existing tasks as plain records for the one-time import (read-only; JSON)")
+    common(p)
+    p.add_argument("--out", help="the file to write (default: standard output)")
+    p.set_defaults(func=cmd_task_export_legacy)
 
 
 def build_parser():
