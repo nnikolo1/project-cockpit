@@ -18,7 +18,7 @@ A proposal for the owner's review (owner, 2026-12-01: the persistence schema, wi
 
 | Data | Holds | Format | Single writer | Lives in | Version | Backed up | Rebuildable |
 |---|---|---|---|---|---|---|---|
-| Workflow database | tasks, their state history, dependencies, analyses (ERM v8) | SQLite | the gate (Owner, Interactive Agent, Dispatcher) | `<data>/workflow.db` (to be settled) | `user_version` | yes, by SQLite's backup call (to be built) | no |
+| Workflow database | tasks, their state history, dependencies, analyses (ERM v8); the jobs, one row per Worker run with its outcome and token counts (migration 0002, append-only) | SQLite | the gate (Owner, Interactive Agent, Dispatcher) | `<data>/workflow.db` (to be settled) | `user_version` | yes, by SQLite's backup call (to be built) | no |
 | Processing log | what the Dispatcher saw and did: starts, ends, refusals, run summaries, heartbeats | JSON lines | the Dispatcher | `<data>/task-queue/processing/processing.jsonl` | line type names | yes | no |
 | Dispatcher state | the Workers a firing leaves running, capacity readings | JSON | the Dispatcher | `<data>/task-queue/dispatcher-state.json` | none yet | yes | yes |
 | Usage records | one record per model request: time, Worker slot, four token counts, the vendor's quota headers (task, attempt, model: PC-168) | JSON lines | the host proxy | `<data>/task-queue/proxy-usage.jsonl` | none yet | yes | no |
