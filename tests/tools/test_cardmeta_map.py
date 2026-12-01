@@ -65,7 +65,7 @@ def test_load_map_rejects_bad_maps(tmp_path):
 # ---- guard on the real map of this repository
 def test_real_map_every_assigned_path_exists_and_loads():
     mmap = mp.load_map(ROOT / "docs" / "cockpit-modules.json")
-    assert [m["id"] for m in mmap["modules"]] == ["githubclient", "cockpitwebpage", "docs", "internal", "taskqueue", "devops", "taskqueue/dispatcher", "taskqueue/worker", "taskqueue/e2e", "internal/metadata", "internal/agents",
+    assert [m["id"] for m in mmap["modules"]] == ["githubclient", "cockpitwebpage", "docs", "internal", "taskqueue", "devops", "settings", "taskqueue/dispatcher", "taskqueue/worker", "taskqueue/e2e", "internal/metadata", "internal/agents",
                                                  "devops/installation", "devops/backup", "devops/ci", "devops/monitoring", "devops/policy", "devops/deployment"]
     r = mp.check_map(mp.tracked_files(ROOT), mmap)
     assert r["stale_paths"] == []

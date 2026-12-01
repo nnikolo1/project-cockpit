@@ -1,0 +1,79 @@
+"""The definition of the settings, as data (ADR 0024): one record per setting; validation, `ckp settings` and the Settings page derive
+from it. No OS path and no command here: a path setting defaults to "" (unset) and its location comes from the owner.
+
+A record: key, group, type, default, minimum/maximum (what a consumer accepts), ui_minimum/ui_maximum (the page's narrower range, the
+rule of SETTING_MINIMUMS and SETTING_MAXIMUMS of ckp/core/settings.py), choices, pattern (a regular expression a text must match), label,
+description, scope (global, project or environment), override (the narrower scopes that may override a global value; none today) and
+restart (whether a running process must be restarted to pick the change up).
+
+Types: bool, int, str, path, secret_path (a path to a secret, mode 0600, outside every git working tree; its content is never read), or a
+flat list of one of these, written "list:<type>". A value is a scalar or a flat list of scalars, never an object. Defaults exist only here.
+"""
+
+SCOPES = ("global", "project", "environment")
+SCALAR_TYPES = ("bool", "int", "str", "path", "secret_path")
+TYPES = SCALAR_TYPES + tuple(f"list:{t}" for t in SCALAR_TYPES)
+FIELDS = ("key", "group", "type", "default", "minimum", "maximum", "ui_minimum", "ui_maximum", "choices", "pattern", "label", "description",
+          "scope", "override", "restart")
+
+
+def _s(key, group, type_, default, label, description, scope="global", restart=False, **more):
+    rec = dict(key=key, group=group, type=type_, default=default, minimum=None, maximum=None, ui_minimum=None, ui_maximum=None, choices=None,
+               pattern=None, label=label, description=description, scope=scope, override=(), restart=restart)
+    rec.update(more)
+    return rec
+
+
+def _n(key, default, label, description, ui_minimum=None):
+    """A whole number of the Dispatcher, at least 1."""
+    return _s(key, "dispatcher", "int", default, label, description, minimum=1, ui_minimum=ui_minimum)
+
+
+SETTINGS = (
+    # --- the Dispatcher (spec docs/specs/dispatcher-and-workers.md 6a; the values of DEFAULTS in ckp/queue/core.py) ---
+    _s("enabled", "dispatcher", "bool", True, "enabled", "whether the Dispatcher starts new Workers"),
+    _n("interval_minutes", 2, "interval", "minutes between two firings of the Dispatcher"),
+    _s("retries", "dispatcher", "int", 0, "retries", "how often a failed task is started again", minimum=0),
+    _s("workers", "dispatcher", "int", 6, "workers",
+       "the ceiling of Workers running at once; the consumer also caps it at the worker users defined in the image", minimum=1),
+    _n("runaway_minutes", 40, "runaway limit", "minutes after which a running Worker is stopped as a runaway", ui_minimum=30),
+    _n("idle_minutes", 20, "no-activity limit", "minutes without activity after which a Worker is stopped", ui_minimum=10),
+    _n("start_minutes", 1, "no-start limit", "minutes a Worker may take to write its start marker", ui_minimum=1),
+    _s("hold_pressure_level", "dispatcher", "int", 2, "memory pressure level",
+       "no new Worker starts at or above this memory pressure level (1 normal, 2 warn, 4 critical)", minimum=1, ui_maximum=4),
+    _n("max_swap_gib", 8, "swap limit", "no new Worker starts while the swap in use is above this many GiB"),
+    _n("min_free_memory_gib", 2, "free memory floor", "no new Worker starts while the free memory is below this many GiB"),
+    _n("min_free_disk_gib", 10, "free disk floor", "no new Worker starts while the free disk is below this many GiB", ui_minimum=10),
+    _s("max_container_memory_percent", "dispatcher", "int", 85, "container memory limit",
+       "no new Worker starts while the container uses more than this percentage of its memory limit", minimum=1, ui_maximum=100),
+    # --- an environment (today <home>/env/<project>.json, ckp/store/env.py) ---
+    _s("port", "environment", "int", 8795, "port", "the port the viewer of this environment listens on", scope="environment", restart=True,
+       minimum=1024, maximum=65535),
+    _s("label", "environment", "str", "", "job label", "the label of the service job of this environment", scope="environment", restart=True),
+    _s("data_dir", "environment", "path", "", "data folder", "the data folder of this environment; unset: the Cockpit's home",
+       scope="environment", restart=True),
+    _s("token_file", "environment", "secret_path", "", "token file",
+       "the viewer's token file; unset: <data folder>/token; a path only, never read by the settings", scope="environment", restart=True),
+    # --- a project: local facts only (its id, name and repository belong to the workflow database, ADR 0023) ---
+    _s("repo_dir", "project", "path", "", "clone", "the local clone of the project's repository", scope="project", restart=True),
+    _s("first", "project", "int", 1, "first task number", "the number of the first task the Cockpit counts", scope="project", minimum=1),
+    # --- the daily backup (the --drive and --backup-time of the backup job, ckp/queue/launchd.py) ---
+    _s("drive_folder", "backup", "path", "", "Drive folder",
+       "the folder the Drive desktop app syncs, where the daily backup is written; unset: no backup job", restart=True),
+    _s("backup_time", "backup", "str", "03:30", "backup time", "the local time of day the backup runs, HH:MM", restart=True,
+       pattern=r"([01][0-9]|2[0-3]):[0-5][0-9]"),
+)
+
+BY_KEY = {s["key"]: s for s in SETTINGS}
+
+
+def bounds(s):
+    """The range `set` and `check` apply: the page's narrower one where it exists, else the consumer's."""
+    lo = s["ui_minimum"] if s["ui_minimum"] is not None else s["minimum"]
+    hi = s["ui_maximum"] if s["ui_maximum"] is not None else s["maximum"]
+    return lo, hi
+
+
+def allowed_scopes(s):
+    """The scopes whose file may hold the setting: its own and the narrower ones its definition lets override it."""
+    return (s["scope"],) + tuple(s["override"])

@@ -10,6 +10,7 @@
 
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
+    ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
 
 `deploy` is a dry run unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
 every applied deploy writes a line to the deploy log (<home>/deploy-log.jsonl) and pings the heartbeat job `deploy-<project>`. A new tag is
@@ -179,6 +180,45 @@ def _project_parser(sub):
     ps.add_parser("remove", help="remove the registry entry only; data is kept").add_argument("name")
     for p in ps.choices.values():
         p.set_defaults(func=cmd_project)
+# --- ckp settings (ADR 0024, step 1): the same functions as the service, ckp/settings ---
+def cmd_settings(a):
+    from ckp import settings
+    from ckp.settings import service
+    if a.sub == "show":
+        return _out(settings.show(a.scope, a.name))
+    if a.sub == "get":
+        return _out(settings.get(a.key, a.scope, a.name))
+    if a.sub == "check":
+        return _out(settings.check())
+    try:
+        value = service.parse(a.key, a.value)
+    except ValueError as e:
+        return _out({"ok": False, "error": str(e), "data": None})
+    return _out(settings.set(a.key, value, a.scope, a.name, by=a.by, ref=a.ref, **({"action_log": a.action_log} if a.action_log else {})))
+
+
+def _settings_parser(sub):
+    ss = sub.add_parser("settings", help="the settings: show, get, set (owner or interactive on instruction), check").add_subparsers(
+        dest="sub", required=True)
+    p = ss.add_parser("show", help="every setting of a scope with its value and default")
+    p.add_argument("--scope", default="global", choices=("global", "project", "environment"))
+    p = ss.add_parser("get", help="one setting: the file's value or the default")
+    p.add_argument("key")
+    p = ss.add_parser("set", help="change one setting; logged with before and after to the action log")
+    p.add_argument("key")
+    p.add_argument("value", help="true/false, a whole number, a text or path, or a JSON array for a list")
+    p.add_argument("--by", required=True, choices=("owner", "interactive"))
+    p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction in the feedback log, e.g. F-1262")
+    p.add_argument("--action-log", help="the action log the change is written to (default: the existing project log, see ckp/settings/service.py)")
+    ss.add_parser("check", help="read-only: unknown keys, keys in a wrong scope, stray files, bad secret paths, values out of bounds")
+    for name, p in ss.choices.items():
+        if name in ("get", "set"):
+            p.add_argument("--scope", choices=("global", "project", "environment"), help="default: the setting's own scope")
+        if name != "check":
+            p.add_argument("--name", help="the project id or the environment of the scope")
+        p.set_defaults(func=cmd_settings)
+
+
 # --- ckp task (PC-140 slice 2, part B) ---
 def _task_project(a):
     """The project record of the task commands: from the registry when it has `a.project`, else from --repo/--short."""
@@ -337,6 +377,7 @@ def build_parser():
     w.set_defaults(func=cmd_watch)
     _project_parser(sub)
     _add_task_parsers(sub)
+    _settings_parser(sub)
     return p
 
 
