@@ -162,3 +162,10 @@ def test_close_only_a_merged_task():
     assert T.close_task(PROJECT, "PC-3", True, run=run)["ok"]
     assert ["gh", "issue", "close", "3", "--repo", "own/cockpit", "--reason", "completed"] in run.calls
     assert "can be closed" in T.close_task(PROJECT, "PC-4", True, run=run)["error"]
+
+
+def test_close_an_answered_question_but_not_a_plain_embryo():
+    run = Run([node(7, ["question", "type:decision"]), node(8, ["released"])])
+    assert T.close_task(PROJECT, "PC-7", True, run=run)["ok"]
+    assert ["gh", "issue", "close", "7", "--repo", "own/cockpit", "--reason", "completed"] in run.calls
+    assert "can be closed" in T.close_task(PROJECT, "PC-8", True, run=run)["error"]

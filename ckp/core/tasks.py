@@ -116,15 +116,16 @@ def release_task(project, task_id, apply=False, *, run=_run):
         return _result(False, error=f"{type(e).__name__}: {e}")
 
 
-def _end_task(project, task_id, stages, labels, reason, apply, verb, run):
-    """Shared by cancel and close: the task must be in one of `stages`; `labels` are added and the issue closed with `reason`."""
+def _end_task(project, task_id, stages, labels, reason, apply, verb, run, question_ok=False):
+    """Shared by cancel and close: the task must be in one of `stages` (or, when `question_ok`, be a question issue); `labels` are added and
+    the issue closed with `reason`."""
     try:
         src, short, tasks = _derived(project, run)
         number = int(src._number(task_id))
         t = next((t for t in tasks if t["number"] == number), None)
         if t is None:
             return _result(False, error=f"no task {task_id} in {project['repo']}")
-        if t["stage"] not in stages:
+        if t["stage"] not in stages and not (question_ok and "question" in t["labels"]):
             return _result(False, error=f"{short}-{number} is {t['stage']}; only a task that is {' or '.join(stages)} can be {verb}")
         before = sorted(t["labels"])
         data = {"id": f"{short}-{number}", "before": before, "after": sorted({*before, *labels}), "closed_as": reason, "applied": bool(apply)}
@@ -146,8 +147,8 @@ def cancel_task(project, task_id, apply=False, *, run=_run):
 
 
 def close_task(project, task_id, apply=False, *, run=_run):
-    """Close the issue of a merged task as completed (the label `merged` is already on it). A dry run unless `apply`."""
-    return _end_task(project, task_id, ("merged",), (), "completed", apply, "closed", run)
+    """Close the issue of a merged task, or of an answered question, as completed. A dry run unless `apply`."""
+    return _end_task(project, task_id, ("merged",), (), "completed", apply, "closed", run, question_ok=True)
 
 
 def comment(project, task_id, text, *, run=_run):
