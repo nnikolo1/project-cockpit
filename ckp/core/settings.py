@@ -5,12 +5,14 @@ import re
 
 # ---------- Dispatcher settings (spec 3c, 3f, 3i, 3j, 4a, 6a) ----------
 # the page's narrower ranges (standing rule of 2026-11-24); the Dispatcher does not enforce them. PC-95: the free-disk floor keeps spec 3n's 10 GiB
-SETTING_MINIMUMS = {"runaway_minutes": 30, "idle_minutes": 10, "start_minutes": 1, "min_free_disk_gib": 10}
-SETTING_MAXIMUMS = {"hold_pressure_level": 4, "max_container_memory_percent": 100}
+SETTING_MINIMUMS = {"runaway_minutes": 30, "idle_minutes": 10, "start_minutes": 1, "min_free_disk_gib": 10,
+                    "refusal_pause_minutes": 5}   # PC-167: the pause after a refusal, 5 to 720 minutes
+SETTING_MAXIMUMS = {"hold_pressure_level": 4, "max_container_memory_percent": 100, "refusal_pause_minutes": 720}
 SETTING_LABELS = {"enabled": "enabled", "interval_minutes": "interval", "retries": "retries", "workers": "workers",
                   "runaway_minutes": "runaway limit", "idle_minutes": "no-activity limit", "start_minutes": "no-start limit",
                   "hold_pressure_level": "memory pressure level", "max_swap_gib": "swap limit", "min_free_memory_gib": "free memory floor",
-                  "min_free_disk_gib": "free disk floor", "max_container_memory_percent": "container memory limit"}
+                  "min_free_disk_gib": "free disk floor", "max_container_memory_percent": "container memory limit",
+                  "refusal_pause_minutes": "pause after a refusal", "refusal_max_in_a_row": "refusals in a row"}
 
 
 def validate_settings(form, defaults, workers_cap):

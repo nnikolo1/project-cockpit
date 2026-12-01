@@ -981,7 +981,9 @@ const SETROWS=[['enabled','Dispatcher on','Starts a Worker at each firing while 
   ['max_swap_gib','Swap limit (GiB)','No new Worker while the host has more swap in use.'],['min_free_memory_gib','Free memory floor (GiB)','No new Worker while the host has less free memory.'],
   ['min_free_disk_gib','Free disk floor (GiB)','No new Worker while the data volume has less free disk.'],['max_container_memory_percent','Container memory limit (%)','No new Worker while the Workers\' container uses more of its memory limit.'],
   ['runaway_minutes','Runaway limit (minutes)','A Worker running longer is killed.'],['idle_minutes','No-activity limit (minutes)','A Worker with no record for this long is killed.'],
-  ['start_minutes','No-start limit (minutes)','A Worker that has not started within this time is killed.']];
+  ['start_minutes','No-start limit (minutes)','A Worker that has not started within this time is killed.'],
+  ['refusal_pause_minutes','Pause after a refusal (minutes)','After the vendor refuses a Worker (rate limit or quota), its task goes back to released and no Worker starts for this long (5 to 720).'],
+  ['refusal_max_in_a_row','Refusals in a row','A task refused this many times in a row fails (refused repeatedly) instead of going back to released.']];
 function qThForm(ro){
   const cur=(CSET&&(CSET.quality_thresholds||(CSET.values||{}).quality_thresholds))||{},d=(CSET&&CSET.defaults&&CSET.defaults.quality_thresholds)||{};
   const keys=Object.keys(cur).length?Object.keys(cur):Object.keys(d);
@@ -1369,7 +1371,8 @@ function wfSvg(){
    +G('wip',pill(680,990,120,'WIP','wip'))+G('runaway',box(680,1100,240,56,['Each firing: kill a runaway','(40 min, 20 min idle, no start)']))
    +G('bundle-dec',dia(680,1250,230,100,['Bundle holds a commit','and the Worker did','not give up?']))+G('unmerged',pill(410,1250,130,'Unmerged','unmerged'))
    +G('mopup',box(410,1340,240,64,['Mop-up: the Interactive Session','Agent merges and sets merged.','Out of scope for now']))+G('merged',pill(410,1430,120,'Merged','merged'))
-   +G('failed',pill(680,1350,120,'Failed','failed'))+note(680,1450,250,['Failed because of: no start,','over 40 minutes, no activity,','no note, an unusable note,','no commit, or the Worker gave up'])
+   +G('failed',pill(680,1350,120,'Failed','failed'))+note(680,1450,250,['Failed because of: no start,','over 40 minutes, no activity,','no note, an unusable note,','no commit, the Worker gave up,','or refused repeatedly'])
+   +G('refused',note(410,1080,250,['Refused by the vendor (rate limit,','quota): back to Released, no','new Worker for a pause (30 min);','failed when refused 3 times in a row']))
    +G('clone',box(950,900,220,56,['Work in its own clone','(unprivileged user)'],'w'))+G('started',box(950,990,220,44,['Write outbox/started'],'w'))+G('commit',box(950,1070,220,44,['Commit on worker/<task-id>'],'w'))
    +G('bundle-note',box(950,1150,220,56,['Write result.bundle and','goodbye.json'],'w'))+G('endcheck',dia(950,1250,230,100,['End check','passes?']));
   s+=ar('M40 86H25V240H80')+ar('M140 183V224')+ar('M410 109V240H200')+ar('M140 256V284')+ar('M140 360V398')+lab(150,382,'yes')
@@ -1380,7 +1383,8 @@ function wfSvg(){
    +ar('M800 900H840')+ar('M950 928V968')+ar('M840 990H740')+ar('M950 1012V1048')+ar('M950 1092V1122')+ar('M950 1178V1200')
    +ar('M1065 1250H1075V1150H1060')+lab(1040,1232,'no')+lab(830,1302,'no: the stop is refused once')
    +ar('M835 1250H795')+lab(805,1242,'yes')+ar('M565 1250H475')+lab(520,1242,'yes')+ar('M680 1300V1334')+lab(690,1320,'no')
-   +ar('M410 1266V1308')+ar('M410 1372V1414');
+   +ar('M410 1266V1308')+ar('M410 1372V1414')
+   +ar('M620 990H410V1036')+lab(500,982,'refused')+ar('M285 1080H262V424H200');
   return s+'</svg>';
 }
 function vHow(){

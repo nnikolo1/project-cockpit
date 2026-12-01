@@ -11,7 +11,8 @@ import re
 
 log = logging.getLogger("dispatcher.plog")
 
-REASONS = ("no start", "over N minutes", "no activity", "no note", "unusable note", "no commit in the bundle", "the Worker gave up")   # 5b; N is the runaway limit
+REASONS = ("no start", "over N minutes", "no activity", "no note", "unusable note", "no commit in the bundle", "the Worker gave up",
+           "refused repeatedly")   # 5b; N is the runaway limit; PC-167: a task the vendor refused too often in a row
 LOG_NAME, STAMP_NAME = "processing.jsonl", "backup.stamp"
 
 
