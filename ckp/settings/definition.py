@@ -46,6 +46,11 @@ SETTINGS = (
     _n("min_free_disk_gib", 10, "free disk floor", "no new Worker starts while the free disk is below this many GiB", ui_minimum=10),
     _s("max_container_memory_percent", "dispatcher", "int", 85, "container memory limit",
        "no new Worker starts while the container uses more than this percentage of its memory limit", minimum=1, ui_maximum=100),
+    # --- a vendor refusal (PC-167): the pause after one, and how often in a row before the task fails ---
+    _s("refusal_pause_minutes", "dispatcher", "int", 30, "pause after a refusal",
+       "minutes during which no Worker starts after the vendor refused a Worker (a rate limit or a quota)", minimum=1, ui_minimum=5,
+       ui_maximum=720),
+    _n("refusal_max_in_a_row", 3, "refusals in a row", "how many refusals in a row requeue a task before it fails with 'refused repeatedly'"),
     # --- an environment (today <home>/env/<project>.json, ckp/store/env.py) ---
     _s("port", "environment", "int", 8795, "port", "the port the viewer of this environment listens on", scope="environment", restart=True,
        minimum=1024, maximum=65535),
