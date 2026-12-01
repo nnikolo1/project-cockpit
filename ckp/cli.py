@@ -1,6 +1,7 @@
 """The command line, `cockpit` and `ckp` (PC-140): thin; every command calls a function of the Cockpit and prints its Result as JSON.
 
-    ckp env set --project P --env production --port 8800 --label com.example.job --data-dir DIR
+    ckp env set --project P --env production --port 8800 --label com.example.job --data-dir DIR [--token-file F]
+    ckp open --project P [--env production] [--host 127.0.0.1]   (the viewer in the browser at its first-visit address; the token is never printed)
     ckp env show --project P                       (the Environments view: environments, live and previous release, deploy log)
     ckp deploy --project P --repo OWNER/NAME --repo-dir DIR [--env production] [--tag vYYYY.MM.DD-N | --rollback] [--from-release] [--apply]
     ckp heartbeat set --job J --url PING_URL [--every-hours H]
@@ -18,11 +19,13 @@ import argparse
 import datetime as dt
 import json
 import logging
+import pathlib
 import sys
+import urllib.parse
 
 from ckp.adapters import git as git_adapter
 from ckp.adapters.deploy import GitDeployAdapter
-from ckp.adapters import notify
+from ckp.adapters import browser, notify
 from ckp.core import deploy as core_deploy
 from ckp.core import environments as core_environments
 from ckp.core import monitor
@@ -40,7 +43,7 @@ def _out(result):
 
 def cmd_env_set(a):
     envs = store_env.load(a.project)
-    envs[a.env] = {"port": a.port, "data_dir": a.data_dir, "label": a.label}
+    envs[a.env] = {"port": a.port, "data_dir": a.data_dir, "label": a.label, **({"token_file": a.token_file} if a.token_file else {})}
     problems = store_env.validate({a.project: envs})
     if problems:
         return _out({"ok": False, "error": "; ".join(problems), "data": None})
@@ -78,6 +81,35 @@ def cmd_deploy(a, adapter=None, today=None):
     if a.apply:
         monitor.beat(f"deploy-{a.project}", res.get("ok"), ping=notify.ping)
     return _out(_logged(a, res) if a.apply else res)
+
+
+def cmd_open(a, opener=None):
+    """Open the environment's viewer at `http://HOST:PORT/?t=TOKEN` (the viewer sets its cookie on that first visit, once per host name).
+    The token file is the record's `token_file`, else `<data_dir>/token`. The token is never printed, logged or put in an error."""
+    def refuse(error):
+        return _out({"ok": False, "error": error, "data": None})
+    try:
+        rec = store_env.load(a.project).get(a.env)
+    except ValueError as e:
+        return refuse(str(e))
+    if not rec:
+        return refuse(f"no environment {a.env!r} for {a.project}: create it with `ckp env set`")
+    if not rec.get("token_file") and not rec.get("data_dir"):
+        return refuse(f"{a.project}/{a.env} names neither a token file nor a data folder: set them with `ckp env set`")
+    path = pathlib.Path(str(rec.get("token_file") or pathlib.Path(str(rec["data_dir"])) / "token")).expanduser()
+    try:
+        token = path.read_text().strip()
+    except OSError as e:
+        return refuse(f"token file {path} not readable ({type(e).__name__}): start the viewer with --token-file {path} once")
+    if not token:
+        return refuse(f"token file {path} is empty")
+    address = f"http://{a.host}:{rec['port']}/"
+    try:
+        (opener or browser.open_url)(f"{address}?t={urllib.parse.quote(token, safe='')}")
+    except browser.OpenerError as e:
+        return refuse(f"{address} not opened: {e}")
+    log.info("opened %s in the browser (first-visit address, token not shown)", address)
+    return _out({"ok": True, "data": {"project": a.project, "env": a.env, "address": address}, "error": None})
 
 
 def cmd_env_show(a):
@@ -248,7 +280,13 @@ def build_parser():
     e.add_argument("--port", type=int, required=True)
     e.add_argument("--label", required=True)
     e.add_argument("--data-dir", required=True)
+    e.add_argument("--token-file", help="the viewer's --token-file (default: <data dir>/token); read by `ckp open`")
     e.set_defaults(func=cmd_env_set)
+    o = sub.add_parser("open", help="open the viewer in the browser at its first-visit address (the token is never printed)")
+    o.add_argument("--project", required=True)
+    o.add_argument("--env", default="production")
+    o.add_argument("--host", default="127.0.0.1", help="the host name of the address; the cookie is set once per host name")
+    o.set_defaults(func=cmd_open)
     d = sub.add_parser("deploy", help="deploy a release (a dry run unless --apply)")
     d.add_argument("--project", required=True)
     d.add_argument("--repo", required=True, help="OWNER/NAME on the hosting service")
