@@ -13,8 +13,10 @@ Anything the Cockpit persists outside the database is a setting, a record of whe
 - **One owner per fact** (DRY): a fact held in two places is removed from one. A project's identity belongs to the database; per-machine facts (folders, ports, the Drive folder) are settings of the project or the environment; secrets are only ever a path in a setting, never a value.
 - **A change is made by the owner, or by the Interactive Agent on the owner's instruction, never by a Worker**, and is logged with its before and after values.
 
+- **The settings are held in several files, one per scope**: one global file, one file per project and one file per environment (owner, 2026-12-01); the single-project, single-environment installation is the special case.
+
 ## Not decided
-- One settings file or several (by scope: global, project, environment), the file format, scalars only or lists too.
+- The file format, scalars only or lists too.
 - Where the change log lives.
 - How a change by the Interactive Agent on instruction is marked.
 - The migration of the existing files (a tool whose plan is shown to the owner before it is applied) and the removal of the stale copies.
