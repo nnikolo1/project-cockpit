@@ -19,9 +19,10 @@ except ImportError:  # pragma: no cover
 
 log = logging.getLogger("ckp.deploy")
 
-WORKER_FACING = (
+WORKER_FACING = (   # the code moved to ckp/queue/ (the old paths are shims until the purge); relay.py and image/ stay standalone files
     "dispatcher/proxy.py", "dispatcher/relay.py", "dispatcher/runtime.py",
     "dispatcher/image/", "dispatcher/agent.py",
+    "ckp/queue/proxy.py", "ckp/queue/runtime.py", "ckp/queue/agent.py",
 )
 
 _CHECKS = (  # (fact key, name, sentence when false, None counts as ok)

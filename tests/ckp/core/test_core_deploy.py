@@ -70,6 +70,14 @@ def test_touches_workers_and_plan():
     assert held["mode"] == "held" and "PC-1" in " ".join(held["reasons"])
 
 
+def test_the_moved_worker_facing_code_holds_a_deploy_too():
+    """The proxy, the runtime and the agent live in ckp/queue/ now; a change to them is not hot (found 2026-12-01: the list named only the old shims)."""
+    for p in ("ckp/queue/proxy.py", "ckp/queue/runtime.py", "ckp/queue/agent.py"):
+        assert d.touches_workers([p, "README.md"]) == [p]
+        assert d.plan([p], ["PC-1"])["mode"] == "held"
+    assert d.plan(["ckp/queue/core.py", "ckp/queue/tasks.py"], ["PC-1"])["mode"] == "hot"   # the Dispatcher's own files are not Worker-facing
+
+
 def test_readiness_names_every_false_condition():
     bad = {k: (not v) for k, v in GOOD.items()}
     res = d.readiness(bad)
