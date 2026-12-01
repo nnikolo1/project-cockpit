@@ -46,6 +46,10 @@ SETTINGS = (
     _n("min_free_disk_gib", 10, "free disk floor", "no new Worker starts while the free disk is below this many GiB", ui_minimum=10),
     _s("max_container_memory_percent", "dispatcher", "int", 85, "container memory limit",
        "no new Worker starts while the container uses more than this percentage of its memory limit", minimum=1, ui_maximum=100),
+    # --- the quota collector, the heartbeat of the status-line snapshot (owner, 2026-12-01: every 30 seconds was too often) ---
+    _s("quota_interval_minutes", "quota", "int", 3, "quota reading interval",
+       "minutes between two readings of the quota collector; the renderer of its job reads this once the consumers switch (QUOTA_INTERVAL in "
+       "ckp/queue/launchd.py is the stopgap)", minimum=1, ui_maximum=60, restart=True),
     # --- a vendor refusal (PC-167): the pause after one, and how often in a row before the task fails ---
     _s("refusal_pause_minutes", "dispatcher", "int", 30, "pause after a refusal",
        "minutes during which no Worker starts after the vendor refused a Worker (a rate limit or a quota)", minimum=1, ui_minimum=5,
