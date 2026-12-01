@@ -40,6 +40,19 @@ A proposal for the owner's review (owner, 2026-12-01: the persistence schema, wi
 | The log of turns and the daily reports | the owner's instructions, one row each, with an identifier; a dated log per day | markdown | the Interactive Agent, by a script | today in the owner's own project repository (to be made generic) | row identifiers | git | no |
 | The coding assistant's own data | its transcripts, settings and memory | the vendor's | the vendor's tool | `~/.claude/` | the vendor's | the transcripts are archived and mirrored by the backup | no |
 
+## Which source is the authority for which fact (token and quota figures)
+
+The host proxy is itself a source: it sees every request a Worker makes (owner, 2026-12-01). Several sources describe overlapping facts; each fact has one authority, the others only cross-check it, which is what the reconcile card of the Token Usage page shows.
+
+| Fact | Authority | Cross-checks |
+|---|---|---|
+| Tokens a Worker used, per request, per task and job | the proxy's usage records | the good-bye note's own count; the quota reading's change |
+| Tokens of an interactive session, per message | the assistant's transcripts (derived into `transcript-usage`) | the vendor's statistics cache, which leaves out the days that have transcripts |
+| The state of the vendor's 5-hour and 7-day windows | the newest reading, whichever source gave it: the proxy's headers of a Worker request, or the status-line snapshot of an interactive session | each other; they describe the same account |
+| That a Worker was refused | the proxy (the upstream status and headers) | the Worker's own output, as a fallback |
+| When a run started and ended and how it ended | the Dispatcher's processing log | the Worker's outbox |
+| A day's totals, per source, per model | derived on read from the above; never stored as a second truth | the reconcile card |
+
 ## Known gaps (found 2026-12-01)
 
 - The backup job reads `<data>/<project>/`, the old per-project folders, where the usage and quota copies are stale; the live files are in `<data>/task-queue/`. It must read the queue-owned files from the queue's data root.
