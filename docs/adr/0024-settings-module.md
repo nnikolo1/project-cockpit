@@ -15,9 +15,10 @@ Anything the Cockpit persists outside the database is a setting, a record of whe
 
 - **The settings are held in several files, one per scope**: one global file, one file per project and one file per environment (owner, 2026-12-01); the single-project, single-environment installation is the special case.
 
+- **The change log is the Cockpit's existing action log** (`actions.jsonl`; owner, 2026-12-01): one audit trail of changes outside the database, with the before and after values of every settings change.
+
 ## Not decided
 - The file format, scalars only or lists too.
-- Where the change log lives.
 - How a change by the Interactive Agent on instruction is marked.
 - The migration of the existing files (a tool whose plan is shown to the owner before it is applied) and the removal of the stale copies.
 - The name and place of the module in the module map (proposed: `settings`, top-level).
