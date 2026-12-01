@@ -123,3 +123,7 @@ Default for every project (the full text is in the constitution, section "Some c
 ## No underground scripts (standing rule, owner, 2026-11-27)
 
 Default for every project (the full text and the boundary are in the constitution, section "No underground scripts"): any helper script the assistant creates ad hoc is part of the project's git repository; read-only inspection may be a one-liner; anything that changes state or decides something is a committed, tested tool run as a dry run first, and bulk work (more than 5 issues or files, or any label or state change across several tasks) shows its plan to the owner before it applies, except that a single command changing one item may be inline only if no committed tool covers the action, it is not bulk, the change is logged with before and after, and the second time the same inline action is needed it becomes a tool; live configuration outside git changes only through a tool or the Settings page with before and after logged (owner, 2026-11-27, standing rule).
+
+## Classes where the project justifies them (standing rule, owner, 2026-12-01)
+
+Default for every project: go for classes any time the project justifies it (owner, 2026-12-01: "we shall go for classes any time the project justifies it. This is a general standing policy"; confirmed as a default for all projects). What counts as justified is judged per case and said in the change.
