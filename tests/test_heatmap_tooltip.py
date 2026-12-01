@@ -14,7 +14,7 @@ PAGE = (ROOT / "web" / "index.html").read_text()
 HEAT = PAGE[PAGE.index("function shade("):PAGE.index("function vTimeline(){")]
 TIP = PAGE[PAGE.index("function heatTip(el){"):PAGE.index("const tipCell=")]
 node = pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
-CELL = re.compile(r'<i class="c ([^"]+)" role="img" tabindex="(-?\d)" data-tip="([^"]*)" aria-label="([^"]*)"></i>')
+CELL = re.compile(r'<i class="c ([^"]+)" role="img" tabindex="(-?\d)" data-tip="([^"]*)" aria-label="([^"]*)">')   # an opening tag: grid() and the cell scans below return opening tags only
 
 
 def run_node(code):
@@ -26,7 +26,7 @@ def run_node(code):
 
 def grid(html):
     """The day cells of each heatmap's grid (the legend's swatches carry no text)."""
-    return [re.findall(r"<i[^>]*>", g) for g in re.findall(r'<div class="g">(.*?)</div>', html)]
+    return [re.findall(r"<i[^>]*>", g) for g in re.findall(r'<div class="g">(.*?)</div>', html, re.S)]   # re.S: a cell's data-tip holds newlines (one line per source)
 
 
 def test_cells_carry_the_text_for_the_page_tooltip_not_a_title():
