@@ -38,14 +38,14 @@ def state(conn, task_id="PC-1"):
 
 def test_applies_to_an_empty_file_and_sets_the_version(tmp_path):
     conn = taskdb.open_db(tmp_path / "w.db")
-    assert taskdb.version(conn) == len(taskdb.migrations()) == 1
+    assert taskdb.version(conn) == len(taskdb.migrations()) == 2
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
 def test_applying_again_does_nothing(tmp_path):
     taskdb.open_db(tmp_path / "w.db").close()
     conn = taskdb.open_db(tmp_path / "w.db")  # a second run of migration 1 would fail on CREATE TABLE
-    assert taskdb.version(conn) == 1
+    assert taskdb.version(conn) == 2
     assert conn.execute("SELECT count(*) FROM state").fetchone()[0] == 7
 
 
@@ -82,11 +82,11 @@ def test_a_failing_migration_leaves_no_trace(tmp_path):
     assert raw.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
 
 
-# --- schema shape: the only trigger and the only index
+# --- schema shape: the only trigger, the only indexes and the only view
 
-def test_one_trigger_one_index_one_view(db):
+def test_one_trigger_two_indexes_one_view(db):
     objs = db.execute("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'index', 'view') AND sql IS NOT NULL").fetchall()
-    assert sorted(objs) == [("index", "event_one_creation"), ("trigger", "event_guard"), ("view", "task_state")]
+    assert sorted(objs) == [("index", "event_one_creation"), ("index", "job_task"), ("trigger", "event_guard"), ("view", "task_state")]
 
 
 # --- seed rows

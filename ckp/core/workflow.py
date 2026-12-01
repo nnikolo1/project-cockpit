@@ -17,6 +17,8 @@ log = logging.getLogger("ckp.workflow")
 WRITERS = ("owner", "interactive")   # the actors who file, edit, analyse and relate; None (the Dispatcher) only moves
 EDITABLE = {"title": "title", "description": "description", "type": "type", "class_": "class", "class": "class",
             "module": "module", "priority": "priority", "deadline": "deadline", "parent": "parent_id"}
+OUTCOMES = ("unmerged", "failed", "refused", "killed", "gave_up")   # how a job ended (migration 0002)
+COUNTS = ("requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens")
 
 
 class Refused(Exception):
@@ -357,6 +359,52 @@ def release_aged(conn, now, days=10):
     return {"released": moved}
 
 
+def _count(name, v, least=0):
+    if isinstance(v, bool) or not isinstance(v, int) or v < least:
+        raise Refused(f"{name} must be a whole number of at least {least}, not {v!r}")
+
+
+@_gate
+def record_job(conn, task_id, worker, started_at, ended_at, outcome, requests, input_tokens, output_tokens,
+               cache_creation_tokens, cache_read_tokens, *, actor, model=None, detail="", attempt=None):
+    """Record one Worker run on a task (migration 0002). The attempt is the task's earlier jobs plus one, counted in the
+    transaction, unless given (an import). Append-only: no function updates or deletes a job."""
+    _actor(actor, WRITERS + (None,))
+    if outcome not in OUTCOMES:
+        raise Refused(f"unknown outcome {outcome!r}; one of {', '.join(OUTCOMES)}")
+    for name, v in zip(COUNTS, (requests, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens)):
+        _count(name, v)
+    if attempt is not None:
+        _count("attempt", attempt, 1)
+    if not isinstance(worker, str) or not worker.strip():
+        raise Refused("a job needs the Worker's slot")
+    for name, v in (("model", model), ("detail", detail)):
+        if v is not None and not isinstance(v, str):
+            raise Refused(f"{name} must be text")
+    if started_at is None or ended_at is None:
+        raise Refused("a job needs its start and end times")
+    start, end = _stamp(started_at), _stamp(ended_at)
+    if end < start:   # one format, so the strings order as the times
+        raise Refused(f"a job cannot end ({end}) before it starts ({start})")
+
+    def work():
+        _task(conn, task_id)
+        n = attempt or conn.execute("SELECT count(*) FROM job WHERE task_id=?", (task_id,)).fetchone()[0] + 1
+        job_id = f"{task_id}/{n}"
+        if conn.execute("SELECT 1 FROM job WHERE job_id=?", (job_id,)).fetchone():
+            raise Refused(f"job {job_id} exists already")
+        conn.execute("INSERT INTO job (job_id, task_id, attempt, worker, model, started_at, ended_at, outcome, requests,"
+                     " input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, detail)"
+                     " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (job_id, task_id, n, worker, model, start, end, outcome, requests, input_tokens, output_tokens,
+                      cache_creation_tokens, cache_read_tokens, detail))
+        return job_id, n
+
+    job_id, n = _write(conn, work)
+    log.info("job %s (%s, %s) recorded by %s", job_id, worker, outcome, _who(actor))
+    return {"job_id": job_id, "task_id": task_id, "attempt": n}
+
+
 # --- reads
 
 def _blocked(conn, task_id):
@@ -378,7 +426,8 @@ def get_task(conn, task_id, now=None):
     latest = _rows(conn, "SELECT * FROM analysis a WHERE task_id=? AND id = (SELECT MAX(id) FROM analysis"
                          " WHERE task_id=a.task_id AND type=a.type) ORDER BY type", (task_id,))
     return dict(row, state=st["state"], first_event_at=st["first_event_at"], age_days=age, blocked=_blocked(conn, task_id),
-                dependencies=deps, analyses={a["type"]: a for a in latest})
+                dependencies=deps, analyses={a["type"]: a for a in latest}, jobs=len(_jobs(conn, task_id)),
+                usage=_usage(conn, task_id)["total"])
 
 
 @_gate
@@ -397,6 +446,33 @@ def list_tasks(conn, project_id=None, state=None, type=None):
     for r in rows:
         r["blocked"] = _blocked(conn, r["task_id"])
     return rows
+
+
+def _jobs(conn, task_id):
+    return _rows(conn, "SELECT * FROM job WHERE task_id=? ORDER BY attempt", (task_id,))
+
+
+def _usage(conn, task_id):
+    def sums(rows):
+        out = {k: sum(r[k] for r in rows) for k in COUNTS}
+        out["duration_s"] = sum((_time(r["ended_at"]) - _time(r["started_at"])).total_seconds() for r in rows)
+        return out
+    rows = _jobs(conn, task_id)
+    return {"attempts": [dict(sums([r]), job_id=r["job_id"], attempt=r["attempt"]) for r in rows], "total": sums(rows)}
+
+
+@_gate
+def jobs(conn, task_id):
+    """The task's jobs, oldest (lowest attempt) first."""
+    _task(conn, task_id)
+    return _jobs(conn, task_id)
+
+
+@_gate
+def usage(conn, task_id):
+    """The requests, the four token counts and the duration in seconds, per attempt and in total."""
+    _task(conn, task_id)
+    return _usage(conn, task_id)
 
 
 @_gate

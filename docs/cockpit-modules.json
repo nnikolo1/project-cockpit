@@ -68,6 +68,8 @@
   {"path": "tests/ckp/store/test_taskdb.py", "module": "persistence/database", "basis": "tests of ckp/store/taskdb.py and its migrations (PC-162)"},
   {"path": "ckp/core/workflow.py", "module": "persistence/database", "basis": "the gate: the single writer over the workflow-state database (PC-165, ADR 0023)"},
   {"path": "tests/ckp/core/test_core_workflow.py", "module": "persistence/database", "basis": "tests of ckp/core/workflow.py, the gate (PC-165)"},
+  {"path": "tests/ckp/store/test_taskdb_job.py", "module": "persistence/database", "basis": "tests of migration 0002, the job table (PC-169)"},
+  {"path": "tests/ckp/core/test_core_workflow_jobs.py", "module": "persistence/database", "basis": "tests of the gate's job functions: record_job, jobs, usage (PC-169)"},
   {"path": "tools/token_inputs_refresh.py", "module": "taskqueue/dispatcher", "basis": "the scheduled refresh of the transcript usage and statistics cache per project (PC-156), next to the collectors it runs"},
   {"path": "tests/tools/test_token_inputs_refresh.py", "module": "taskqueue/dispatcher", "basis": "tests of tools/token_inputs_refresh.py"},
   {"path": "ckp/core/projects.py", "module": "githubclient", "basis": "add, list, show and remove a project (PC-140 slice 2)"},
