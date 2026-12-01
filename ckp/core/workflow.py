@@ -1,0 +1,407 @@
+"""The gate (ADR 0023, PC-165): the plain functions over an open workflow store (ckp/store/taskdb.py), the only code that writes to it.
+
+Every function returns the Result of ckp/core/tasks.py `{ok, error, data}`, writes inside one transaction (BEGIN IMMEDIATE), logs
+the operation and takes an explicit `actor`: `owner`, `interactive`, or None for the Dispatcher; a Worker never writes. A refusal
+writes nothing and comes back as a Result with a clear message, never as a traceback. A `blocks` dependency (task1, task2) reads
+"task1 blocks task2": task1 is the blocker. Times are ISO 8601 UTC strings (`2026-12-01T10:00:00Z`)."""
+import datetime as dt
+import functools
+import hashlib
+import json
+import logging
+import re
+import sqlite3
+
+log = logging.getLogger("ckp.workflow")
+
+WRITERS = ("owner", "interactive")   # the actors who file, edit, analyse and relate; None (the Dispatcher) only moves
+EDITABLE = {"title": "title", "description": "description", "type": "type", "class_": "class", "class": "class",
+            "module": "module", "priority": "priority", "deadline": "deadline", "parent": "parent_id"}
+
+
+class Refused(Exception):
+    """A request the gate refuses; its message goes back to the caller."""
+
+
+def _result(ok, data=None, error=None):
+    return {"ok": ok, "error": error, "data": data}
+
+
+def _gate(fn):
+    """Turn a refusal or a database error into a Result; nothing raised reaches the caller."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kw):
+        try:
+            return _result(True, fn(*args, **kw))
+        except Refused as e:
+            log.warning("%s refused: %s", fn.__name__, e)
+            return _result(False, error=str(e))
+        except sqlite3.Error as e:
+            log.warning("%s failed in the database: %s", fn.__name__, e)
+            return _result(False, error=f"database: {e}")
+        except Exception as e:  # noqa: BLE001 - a function returns its failure as a Result
+            log.exception("%s failed", fn.__name__)
+            return _result(False, error=f"{type(e).__name__}: {e}")
+    return wrapper
+
+
+def _write(conn, work):
+    """Run `work()` in one transaction: commit on success, roll back on anything else."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        out = work()
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+    return out
+
+
+def _rows(conn, sql, args=()):
+    cur = conn.execute(sql, args)
+    names = [c[0] for c in cur.description]
+    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def _one(conn, sql, args=()):
+    rows = _rows(conn, sql, args)
+    return rows[0] if rows else None
+
+
+def _now():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _time(value):
+    """A datetime or an ISO string -> an aware datetime (naive means UTC)."""
+    t = value if isinstance(value, dt.datetime) else dt.datetime.fromisoformat(str(value))
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def _stamp(at):
+    if at is None:
+        return _now()
+    try:
+        return _time(at).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        raise Refused(f"not a time: {at!r}") from None
+
+
+def text_hash(title, description):
+    """The hash of title and description together (unambiguous: a JSON pair)."""
+    return hashlib.sha256(json.dumps([title, description]).encode()).hexdigest()
+
+
+def _who(actor):
+    return "the Dispatcher" if actor is None else actor
+
+
+# --- checks (each raises Refused)
+
+def _actor(actor, allowed):
+    if actor == "worker":
+        raise Refused("a Worker never writes to the workflow store")
+    if actor not in allowed:
+        raise Refused(f"actor {actor!r} may not do this; allowed: {', '.join(_who(a) for a in allowed)}")
+
+
+def _lookup(conn, table, value, what):
+    if conn.execute(f"SELECT 1 FROM {table} WHERE name=?", (value,)).fetchone() is None:  # table is ours, never the caller's
+        names = [r[0] for r in conn.execute(f"SELECT name FROM {table} ORDER BY rowid")]
+        raise Refused(f"unknown {what} {value!r}; one of {', '.join(names)}")
+
+
+def _project(conn, project_id):
+    if conn.execute("SELECT 1 FROM project WHERE id=?", (project_id,)).fetchone() is None:
+        raise Refused(f"unknown project {project_id!r}")
+
+
+def _task(conn, task_id):
+    row = _one(conn, "SELECT * FROM task WHERE task_id=?", (task_id,))
+    if row is None:
+        raise Refused(f"unknown task {task_id!r}")
+    return row
+
+
+def _state(conn, task_id):
+    return conn.execute("SELECT state FROM task_state WHERE task_id=?", (task_id,)).fetchone()[0]
+
+
+def _number(task_id, project_id):
+    return int(task_id[len(project_id) + 1:])
+
+
+def _fields(conn, row):
+    """Check the editable fields of a task row (dict with the column names); raise Refused for a bad one."""
+    for k in ("title", "description"):
+        if not isinstance(row[k], str) or (k == "title" and not row[k].strip()):
+            raise Refused(f"a task needs a {k}" if k == "title" else "the description must be text")
+    _lookup(conn, "task_type", row["type"], "task type")
+    if row["class"] not in ("must", "nice"):
+        raise Refused(f"unknown class {row['class']!r}; one of must, nice")
+    if isinstance(row["priority"], bool) or not isinstance(row["priority"], int) or not 1 <= row["priority"] <= 3:
+        raise Refused(f"priority must be 1, 2 or 3, not {row['priority']!r}")
+    if row["module"] is not None and not isinstance(row["module"], str):
+        raise Refused(f"module must be text, not {row['module']!r}")
+    if row["deadline"] is not None:
+        try:
+            dt.date.fromisoformat(str(row["deadline"])[:10])
+        except ValueError:
+            raise Refused(f"deadline must be an ISO date, not {row['deadline']!r}") from None
+    if row["parent_id"] is not None:
+        _task(conn, row["parent_id"])
+        seen, p = {row["task_id"]}, row["parent_id"]
+        while p is not None:   # the parent chain must not come back to the task
+            if p in seen:
+                raise Refused(f"{row['parent_id']} as the parent of {row['task_id']} would make a cycle of parents")
+            seen.add(p)
+            p = conn.execute("SELECT parent_id FROM task WHERE task_id=?", (p,)).fetchone()[0]
+
+
+# --- writes
+
+@_gate
+def file_task(conn, project_id, title, description, type, class_, priority, actor, module=None, deadline=None, parent=None,
+              number=None, at=None):
+    """File a task (an embryo) and its creation event. The number is the project's highest plus one unless given."""
+    _actor(actor, WRITERS)
+    stamp = _stamp(at)
+
+    def work():
+        _project(conn, project_id)
+        if number is None:
+            have = [_number(r[0], project_id) for r in conn.execute("SELECT task_id FROM task WHERE project_id=?", (project_id,))]
+            n = max(have, default=0) + 1
+        elif isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise Refused(f"a task number must be a positive whole number, not {number!r}")
+        else:
+            n = number
+        task_id = f"{project_id}-{n}"
+        if conn.execute("SELECT 1 FROM task WHERE task_id=?", (task_id,)).fetchone():
+            raise Refused(f"task {task_id} exists already")
+        row = dict(task_id=task_id, project_id=project_id, parent_id=parent, title=title, description=description, type=type,
+                   **{"class": class_}, module=module, priority=priority, deadline=deadline)
+        _fields(conn, row)
+        row["text_hash"] = text_hash(title, description)
+        conn.execute(f"INSERT INTO task ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+        conn.execute("INSERT INTO event (at, task_id, transition_id, detail) VALUES (?,?,NULL,?)", (stamp, task_id, f"filed by {_who(actor)}"))
+        return task_id
+
+    task_id = _write(conn, work)
+    log.info("%s filed by %s", task_id, _who(actor))
+    return {"task_id": task_id}
+
+
+def _move(conn, task_id, to_state, actor, detail, stamp):
+    """The move inside an open transaction; returns the transition id."""
+    _task(conn, task_id)
+    _lookup(conn, "state", to_state, "state")
+    now = _state(conn, task_id)
+    row = conn.execute("SELECT id FROM transition WHERE from_state=? AND to_state=? AND actor IS ?", (now, to_state, actor)).fetchone()
+    if row is None:
+        raise Refused(f"{task_id}: {_who(actor)} may not move a task from {now} to {to_state}")
+    conn.execute("INSERT INTO event (at, task_id, transition_id, detail) VALUES (?,?,?,?)", (stamp, task_id, row[0], detail))
+    return now
+
+
+@_gate
+def move(conn, task_id, to_state, actor, detail="", at=None):
+    """Move a task along a transition of the table for this actor; the trigger is the last line of defence."""
+    _actor(actor, WRITERS + (None,))
+    if not isinstance(detail, str):
+        raise Refused("detail must be text")
+    stamp = _stamp(at)
+    frm = _write(conn, lambda: _move(conn, task_id, to_state, actor, detail, stamp))
+    log.info("%s moved %s -> %s by %s", task_id, frm, to_state, _who(actor))
+    return {"task_id": task_id, "from": frm, "to": to_state}
+
+
+@_gate
+def edit_task(conn, task_id, actor, **fields):
+    """Change title, description (text_hash recomputed), type, class (class_), module, priority, deadline, parent."""
+    _actor(actor, WRITERS)
+    bad = [k for k in fields if k not in EDITABLE]
+    if bad:
+        raise Refused(f"cannot edit {', '.join(bad)}; editable: {', '.join(k for k in EDITABLE if k != 'class')}")
+    if not fields:
+        raise Refused("nothing to edit")
+
+    def work():
+        row = _task(conn, task_id)
+        new = dict(row, **{EDITABLE[k]: v for k, v in fields.items()})
+        _fields(conn, new)
+        new["text_hash"] = text_hash(new["title"], new["description"])
+        cols = [c for c in new if c not in ("task_id", "project_id") and new[c] != row[c]]
+        if cols:
+            conn.execute(f"UPDATE task SET {', '.join(c + '=?' for c in cols)} WHERE task_id=?", [new[c] for c in cols] + [task_id])
+        return cols
+
+    cols = _write(conn, work)
+    log.info("%s edited by %s: %s", task_id, actor, ", ".join(cols) or "no change")
+    return {"task_id": task_id, "changed": cols}
+
+
+@_gate
+def record_analysis(conn, task_id, type, actor, result, ref="", detail="", at=None):
+    """Record an analysis of a task. A record, not a guard: nothing elsewhere is refused for want of one (owner, 2026-12-01).
+    The Dispatcher (None) records none: the analysis names its actor."""
+    _actor(actor, WRITERS)
+    for name, v in (("result", result), ("ref", ref), ("detail", detail)):
+        if not isinstance(v, str):
+            raise Refused(f"{name} must be text")
+    if not result.strip():
+        raise Refused("an analysis needs a result")
+    stamp = _stamp(at)
+
+    def work():
+        _task(conn, task_id)
+        _lookup(conn, "analysis_type", type, "analysis type")
+        return conn.execute("INSERT INTO analysis (at, task_id, type, actor, result, ref, detail) VALUES (?,?,?,?,?,?,?)",
+                            (stamp, task_id, type, actor, result, ref, detail)).lastrowid
+
+    aid = _write(conn, work)
+    log.info("%s: analysis %r (%s) recorded by %s", task_id, type, result, actor)
+    return {"id": aid, "task_id": task_id}
+
+
+def _order(conn, a, b):
+    """The pair of a `related` dependency in its stored order: the lower by project, then by numeric number, first."""
+    def key(t):
+        p = _task(conn, t)["project_id"]
+        return p, _number(t, p)
+    return (a, b) if key(a) <= key(b) else (b, a)
+
+
+def _blockers_reach(conn, start, goal):
+    """True when `goal` blocks `start` directly or through a chain (goal ... blocks ... start)."""
+    seen, todo = set(), [start]
+    while todo:
+        t = todo.pop()
+        for (b,) in conn.execute("SELECT task1_id FROM task_dependency WHERE task2_id=? AND type='blocks'", (t,)):
+            if b == goal:
+                return True
+            if b not in seen:
+                seen.add(b)
+                todo.append(b)
+    return False
+
+
+def _dep_pair(conn, task1_id, task2_id, type):
+    if type not in ("blocks", "related"):
+        raise Refused(f"unknown dependency type {type!r}; one of blocks, related")
+    _task(conn, task1_id)
+    _task(conn, task2_id)
+    if task1_id == task2_id:
+        raise Refused(f"a task cannot depend on itself ({task1_id})")
+    return _order(conn, task1_id, task2_id) if type == "related" else (task1_id, task2_id)
+
+
+@_gate
+def add_dependency(conn, task1_id, task2_id, type, actor):
+    """`blocks`: task1 blocks task2; a duplicate or a cycle is refused. `related`: stored once, in normal order."""
+    _actor(actor, WRITERS)
+
+    def work():
+        a, b = _dep_pair(conn, task1_id, task2_id, type)
+        if conn.execute("SELECT 1 FROM task_dependency WHERE task1_id=? AND task2_id=? AND type=?", (a, b, type)).fetchone():
+            if type == "blocks":
+                raise Refused(f"{a} blocks {b} already")
+            return a, b, False
+        if type == "blocks" and _blockers_reach(conn, a, b):
+            raise Refused(f"{a} blocks {b} would make a cycle: {b} already blocks {a}, directly or through other tasks")
+        conn.execute("INSERT INTO task_dependency (task1_id, task2_id, type) VALUES (?,?,?)", (a, b, type))
+        return a, b, True
+
+    a, b, added = _write(conn, work)
+    log.info("dependency %s %s %s %s by %s", a, type, b, "added" if added else "exists already", actor)
+    return {"task1_id": a, "task2_id": b, "type": type, "added": added}
+
+
+@_gate
+def remove_dependency(conn, task1_id, task2_id, type, actor):
+    """Remove a dependency; a `related` pair is found in either order."""
+    _actor(actor, WRITERS)
+
+    def work():
+        a, b = _dep_pair(conn, task1_id, task2_id, type)
+        if conn.execute("DELETE FROM task_dependency WHERE task1_id=? AND task2_id=? AND type=?", (a, b, type)).rowcount == 0:
+            raise Refused(f"no dependency {a} {type} {b}")
+        return a, b
+
+    a, b = _write(conn, work)
+    log.info("dependency %s %s %s removed by %s", a, type, b, actor)
+    return {"task1_id": a, "task2_id": b, "type": type}
+
+
+@_gate
+def release_aged(conn, now, days=10):
+    """The Dispatcher's own move: embryo -> released for every task whose first event is older than `days`, questions excepted."""
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or days < 0:
+        raise Refused(f"days must be a number of days, not {days!r}")
+    try:
+        limit = _time(now) - dt.timedelta(days=days)
+    except (TypeError, ValueError):
+        raise Refused(f"not a time: {now!r}") from None
+    stamp = _stamp(now)
+
+    def work():
+        rows = conn.execute("SELECT s.task_id, s.first_event_at FROM task_state s JOIN task t USING (task_id)"
+                            " WHERE s.state='embryo' AND t.type<>'question' ORDER BY s.task_id").fetchall()
+        moved = [t for t, first in rows if first is not None and _time(first) < limit]
+        for t in moved:
+            _move(conn, t, "released", None, f"released by the Dispatcher: an embryo older than {days} days", stamp)
+        return moved
+
+    moved = _write(conn, work)
+    log.info("release_aged: %d task(s) released (%s)", len(moved), ", ".join(moved) or "none")
+    return {"released": moved}
+
+
+# --- reads
+
+def _blocked(conn, task_id):
+    return conn.execute("SELECT 1 FROM task_dependency d JOIN task_state s ON s.task_id = d.task1_id"
+                        " WHERE d.task2_id=? AND d.type='blocks' AND s.state<>'merged'", (task_id,)).fetchone() is not None
+
+
+@_gate
+def get_task(conn, task_id, now=None):
+    """The task row, its derived state, its age (first event, days), whether it is blocked, its dependencies and its latest
+    analysis per type."""
+    row = _task(conn, task_id)
+    st = _one(conn, "SELECT state, first_event_at FROM task_state WHERE task_id=?", (task_id,))
+    age = None
+    if st["first_event_at"]:
+        age = (_time(now or _now()) - _time(st["first_event_at"])).total_seconds() / 86400
+    deps = _rows(conn, "SELECT task1_id, task2_id, type FROM task_dependency WHERE ? IN (task1_id, task2_id)"
+                       " ORDER BY type, task1_id, task2_id", (task_id,))
+    latest = _rows(conn, "SELECT * FROM analysis a WHERE task_id=? AND id = (SELECT MAX(id) FROM analysis"
+                         " WHERE task_id=a.task_id AND type=a.type) ORDER BY type", (task_id,))
+    return dict(row, state=st["state"], first_event_at=st["first_event_at"], age_days=age, blocked=_blocked(conn, task_id),
+                dependencies=deps, analyses={a["type"]: a for a in latest})
+
+
+@_gate
+def list_tasks(conn, project_id=None, state=None, type=None):
+    """The tasks with their derived state, optionally of one project, in one state, of one type; by project and number."""
+    if project_id is not None:
+        _project(conn, project_id)
+    if state is not None:
+        _lookup(conn, "state", state, "state")
+    if type is not None:
+        _lookup(conn, "task_type", type, "task type")
+    rows = _rows(conn, "SELECT t.*, s.state, s.first_event_at FROM task t JOIN task_state s USING (task_id)"
+                       " WHERE (? IS NULL OR t.project_id=?) AND (? IS NULL OR s.state=?) AND (? IS NULL OR t.type=?)",
+                 (project_id, project_id, state, state, type, type))
+    rows.sort(key=lambda r: (r["project_id"], _number(r["task_id"], r["project_id"])))
+    for r in rows:
+        r["blocked"] = _blocked(conn, r["task_id"])
+    return rows
+
+
+@_gate
+def history(conn, task_id):
+    """The events of a task with their transitions, oldest first (from_state, to_state, actor are None for the creation)."""
+    _task(conn, task_id)
+    return _rows(conn, "SELECT e.id, e.at, e.transition_id, tr.from_state, tr.to_state, tr.actor, e.detail FROM event e"
+                       " LEFT JOIN transition tr ON tr.id = e.transition_id WHERE e.task_id=? ORDER BY e.id", (task_id,))
