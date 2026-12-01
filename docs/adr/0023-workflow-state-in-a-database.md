@@ -3,7 +3,7 @@
 Status: accepted in part (owner, 2026-11-29); the parts still open are listed at the end
 Date: 2026-11-29
 Modules: taskqueue, internal
-Supersedes in part: [0001](0001-github-is-the-store-and-identity-provider.md) (workflow state only), [0003](0003-protected-attributes-are-labels.md) (workflow state only)
+Supersedes in part: [0001](0001-github-is-the-store-and-identity-provider.md) (the state and, since 2026-12-01, the content of tasks), [0003](0003-protected-attributes-are-labels.md) (workflow state)
 
 ## Context
 ADR 0001 kept all state in GitHub, with labels as the workflow states. In use, labels proved a poor state machine: any combination is possible, anyone with write access can set any label, labels cannot be restricted by name, reads were silently thinned (2026-11-21), and a label swap is not atomic. The same failure (an illegal state transition nobody could refuse) came back on 2026-11-21, 2026-11-25 and 2026-11-27, each time answered by one more check on top of labels. The owner's conclusion on 2026-11-29: the Cockpit is no longer a thin client over the hosting service and an agent; it owns the processing states.
@@ -11,16 +11,17 @@ ADR 0001 kept all state in GitHub, with labels as the workflow states. In use, l
 ## Decision (owner, 2026-11-29)
 - **The Cockpit owns the workflow state of its tasks in a database**: a task's processing state, who moved it, priority and deadline, the authority analysis, and the event history of every transition. Transitions are forward-only and checked; derivable facts (merged is a fact of git, running a fact of a process) are derived, not stored.
 - **The machinery around hosting-service labels as state becomes obsolete and is removed from the codebase** (protected-label checks, the revert of unauthorised labels, label swaps, the marker comments as state), in steps, behind the task functions.
-- **The hosting service keeps the content**: task text, discussion, sub-issues, pull requests, and the classification labels (type, module) that describe content, not process. A projection of the state onto labels is optional, one-way and never read back.
+- **The Cockpit owns the whole task in the database, text and discussion included, and tasks are not hosting-service issues** (owner, 2026-12-01): a single source of truth and no synchronisation between two stores; editing a task on the hosting service is not possible because there is nothing to edit there. The hosting service holds the code, the branches, the pull requests and the release tags. The existing tasks are imported once. A read-only projection of tasks onto the hosting service is optional, can be added later, is one-way and is never read back.
 - **The forward path builds on the `ckp` architecture** ([contract](../contracts/ckp-architecture.md)), adjusting it where needed.
 - **The tool is steerable from the command line, and the page can do nothing the command line cannot** (design principle): every page action calls the same function as a `ckp` subcommand; a test enumerates the page's actions and fails for one with no command.
 - The Task Queue stays deterministic or owner-controlled; a Worker cannot manipulate it.
 - **Deploy is deterministic and done by the Interactive Agent** (owner, 2026-11-30): the IA runs the deterministic scripts (`ckp deploy`: a dry run unless applied, with a rollback), the deployment to the test environment and its tests as part of its merge step, the promotion to production only with the Owner's sanction. There is no separate deploy job. The Owner can run the same scripts through the page or the command line.
-- **Tasks are filed by and through the Interactive Agent only** (owner, 2026-11-30). For a coding task it checks, in the same step, compatibility with the ADRs, the policies and the existing code, and records the result as an analysis (an entity of its own, many per task). A task is released by hand, by the Owner through the page or the command line, or by the Interactive Agent; **the Interactive Agent refuses to release a task that fails the check**. A task made elsewhere (for instance on the hosting service's own page) is an embryo with no analysis and cannot be released until it has one.
+- **Tasks are filed by and through the Interactive Agent only** (owner, 2026-11-30). For a coding task it checks, in the same step, compatibility with the ADRs, the policies and the existing code, and records the result as an analysis (an entity of its own, many per task). A task is released by hand, by the Owner through the page or the command line, or by the Interactive Agent; **the Interactive Agent refuses to release a task that fails the check**. Filing writes the task into the database; a task that has no analysis cannot be released.
 
 ## Consequences
 - The audit trail that ADR 0001 took from the hosting service is the database's event history; it needs a backup and the owner's approval of the schema.
-- A one-time import of today's states from the labels.
+- A one-time import of today's tasks, with their text, comments and states, from the hosting service, as a committed and tested tool run as a dry run first.
+- New entities for the comments of a task and for open questions to the owner; the standing rule of 2026-11-20 (an open question is a hosting-service issue), the constitution's wording "a light-weight viewer over GitHub" and ADR 0001 are to be amended for the owner's approval.
 - New work is written against the task functions (transitions), not against labels, so that the change of backend is local.
 - Rules that existed only because labels were state (the owner-proposed-labels rule for workflow state, the 10-day embryo rule's label form) are restated as rules of the store.
 
