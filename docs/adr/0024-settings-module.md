@@ -21,9 +21,10 @@ Anything the Cockpit persists outside the database is a setting, a record of whe
 
 - **The file format is JSON, as now** (owner, 2026-12-01).
 
+- **A change made by the Interactive Agent is marked `by: interactive, on instruction` and carries a reference to the owner's instruction** (owner, 2026-12-01): the identifier of the turn in the assistant's feedback log (an F-number, written before the change is made, so that it can be quoted); the Cockpit stores only that identifier, never the content.
+
 ## Not decided
 - The single location of the action log (it exists today in two per-project data folders).
-- How a change by the Interactive Agent on instruction is marked.
 - The migration of the existing files (a tool whose plan is shown to the owner before it is applied) and the removal of the stale copies.
 - The name and place of the module in the module map (proposed: `settings`, top-level).
 - The border: settings of other tools (the coding assistant's, the hosting service's) are proposed to be checked against what the documents expect, not managed; files in the repository that are data of the project (the module map, the parity map) are not settings.
