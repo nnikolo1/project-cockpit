@@ -19,6 +19,10 @@ EDITABLE = {"title": "title", "description": "description", "type": "type", "cla
             "module": "module", "priority": "priority", "deadline": "deadline", "parent": "parent_id"}
 OUTCOMES = ("unmerged", "failed", "refused", "killed", "gave_up")   # how a job ended (migration 0002)
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens")
+NOT_STARTABLE = ("question", "deployment")   # task types never assigned to a Worker: never auto-released, never started
+QUOTA_RECORDERS = ("owner", "interactive", None)   # who records a quota reading (migration 0003); never a Worker
+QUOTA_SOURCES = ("statusline", "proxy")
+QUOTA_WINDOWS = ("five_hour", "seven_day")
 
 
 class Refused(Exception):
@@ -196,8 +200,10 @@ def file_task(conn, project_id, title, description, type, class_, priority, acto
 
 def _move(conn, task_id, to_state, actor, detail, stamp):
     """The move inside an open transaction; returns the transition id."""
-    _task(conn, task_id)
+    task = _task(conn, task_id)
     _lookup(conn, "state", to_state, "state")
+    if actor is None and to_state == "wip" and task["type"] in NOT_STARTABLE:
+        raise Refused(f"{task_id}: a task of type {task['type']} is never assigned to a Worker")
     now = _state(conn, task_id)
     row = conn.execute("SELECT id FROM transition WHERE from_state=? AND to_state=? AND actor IS ?", (now, to_state, actor)).fetchone()
     if row is None:
@@ -337,7 +343,8 @@ def remove_dependency(conn, task1_id, task2_id, type, actor):
 
 @_gate
 def release_aged(conn, now, days=10):
-    """The Dispatcher's own move: embryo -> released for every task whose first event is older than `days`, questions excepted."""
+    """The Dispatcher's own move: embryo -> released for every task whose first event is older than `days`, the types never
+    assigned to a Worker (NOT_STARTABLE: question, deployment) excepted."""
     if isinstance(days, bool) or not isinstance(days, (int, float)) or days < 0:
         raise Refused(f"days must be a number of days, not {days!r}")
     try:
@@ -348,7 +355,8 @@ def release_aged(conn, now, days=10):
 
     def work():
         rows = conn.execute("SELECT s.task_id, s.first_event_at FROM task_state s JOIN task t USING (task_id)"
-                            " WHERE s.state='embryo' AND t.type<>'question' ORDER BY s.task_id").fetchall()
+                            f" WHERE s.state='embryo' AND t.type NOT IN ({', '.join('?' * len(NOT_STARTABLE))})"
+                            " ORDER BY s.task_id", NOT_STARTABLE).fetchall()
         moved = [t for t, first in rows if first is not None and _time(first) < limit]
         for t in moved:
             _move(conn, t, "released", None, f"released by the Dispatcher: an embryo older than {days} days", stamp)
@@ -403,6 +411,28 @@ def record_job(conn, task_id, worker, started_at, ended_at, outcome, requests, i
     job_id, n = _write(conn, work)
     log.info("job %s (%s, %s) recorded by %s", job_id, worker, outcome, _who(actor))
     return {"job_id": job_id, "task_id": task_id, "attempt": n}
+
+
+@_gate
+def record_quota(conn, actor, at, source, window, percent, resets_at):
+    """Record one quota reading (migration 0003): the Dispatcher, the owner or the interactive actor; never a Worker.
+    Append-only: no function updates or deletes a reading."""
+    _actor(actor, QUOTA_RECORDERS)
+    if source not in QUOTA_SOURCES:
+        raise Refused(f"unknown quota source {source!r}; one of {', '.join(QUOTA_SOURCES)}")
+    if window not in QUOTA_WINDOWS:
+        raise Refused(f"unknown quota window {window!r}; one of {', '.join(QUOTA_WINDOWS)}")
+    if isinstance(percent, bool) or not isinstance(percent, int) or not 0 <= percent <= 100:
+        raise Refused(f"percent must be a whole number from 0 to 100, not {percent!r}")
+    _count("resets_at", resets_at)
+    if at is None:
+        raise Refused("a quota reading needs its time")
+    stamp = _stamp(at)
+    rid = _write(conn, lambda: conn.execute(
+        "INSERT INTO quota_reading (at, source, window, percent, resets_at) VALUES (?,?,?,?,?)",
+        (stamp, source, window, percent, resets_at)).lastrowid)
+    log.info("quota reading %d (%s %s %d%%) recorded by %s", rid, source, window, percent, _who(actor))
+    return {"id": rid}
 
 
 # --- reads
@@ -481,3 +511,15 @@ def history(conn, task_id):
     _task(conn, task_id)
     return _rows(conn, "SELECT e.id, e.at, e.transition_id, tr.from_state, tr.to_state, tr.actor, e.detail FROM event e"
                        " LEFT JOIN transition tr ON tr.id = e.transition_id WHERE e.task_id=? ORDER BY e.id", (task_id,))
+
+
+@_gate
+def quota_readings(conn, source=None, window=None, since=None):
+    """The quota readings, oldest first (by time, then by id), optionally of one source, of one window, at or after `since`."""
+    if source is not None and source not in QUOTA_SOURCES:
+        raise Refused(f"unknown quota source {source!r}; one of {', '.join(QUOTA_SOURCES)}")
+    if window is not None and window not in QUOTA_WINDOWS:
+        raise Refused(f"unknown quota window {window!r}; one of {', '.join(QUOTA_WINDOWS)}")
+    start = None if since is None else _stamp(since)
+    return _rows(conn, "SELECT * FROM quota_reading WHERE (? IS NULL OR source=?) AND (? IS NULL OR window=?)"
+                       " AND (? IS NULL OR at>=?) ORDER BY at, id", (source, source, window, window, start, start))
