@@ -13,6 +13,7 @@ The Cockpit persists many kinds of data: the workflow database, the processing a
 - **It is the single source of truth on any persisted data.** Everything persisted is declared in **a manifest** (name, place through the layout, format, version, writer, backup rule, whether it can be rebuilt, whether it holds a secret); the inventory of the contract is derived from it. An undeclared file in the data or configuration folders is a violation.
 - **A path is obtained only through the module**: no path literal and no layout constant elsewhere. Writes go through its thin primitives (atomic write, append a line, read, mode, version key); consumers keep their own logic and the module does not know what the data means.
 - **The backup job reads the manifest**, not a list of its own.
+- **Raw logs are transient, the distilled facts are durable** (owner, 2026-12-01): the raw line files rotate monthly and are purged after `log_retention_days` (default 90, a setting); what must last is distilled into the database (a `job` row per Worker run, a `quota_reading` row per change of the vendor's windows), so the Token tab reads the tables and each card names its source.
 - **It is checked mechanically**: a read-only persistence check (the files against the manifest, modes, version keys) and a deterministic scan of the policy harness for writes and path literals outside the module.
 
 ## Consequences

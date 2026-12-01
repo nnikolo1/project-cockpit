@@ -11,8 +11,9 @@ A proposal for the owner's review (owner, 2026-12-01: the persistence schema, wi
 2. **A format has a version.** A database carries `PRAGMA user_version` (ADR 0023); a JSON file carries a `version` key; a log line type is named and its fields documented here or in its own contract. A change of a format is a migration, never a silent change.
 3. **No secret is persisted by the Cockpit** except in the token files the owner makes (mode 0600, outside git). Everywhere else a secret appears only as the path of its file (a `secret_path` setting). No persisted record holds a token.
 4. **Generated data stays out of git.** Data that the Cockpit generates (logs, usage, statistics, caches) lives in `<data>`; only project data and the policies live in the repository.
-5. **A Worker never writes** to anything below except its own task folder's outbox (ADR 0023).
-6. **Where it lives is resolved by the layout adapter**, so the same contract holds on macOS and on Linux.
+5. **Raw logs rotate and are purged** (owner, 2026-12-01): monthly files, purged after `log_retention_days` (default 90, a setting); the facts that must last are distilled into the database (the `job` and `quota_reading` tables), so the Token tab reads the tables and each card names its source.
+6. **A Worker never writes** to anything below except its own task folder's outbox (ADR 0023).
+7. **Where it lives is resolved by the layout adapter**, so the same contract holds on macOS and on Linux.
 
 ## The inventory
 

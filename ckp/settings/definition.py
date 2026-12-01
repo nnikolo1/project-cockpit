@@ -50,6 +50,10 @@ SETTINGS = (
     _s("quota_interval_minutes", "quota", "int", 3, "quota reading interval",
        "minutes between two readings of the quota collector; the renderer of its job reads this once the consumers switch (QUOTA_INTERVAL in "
        "ckp/queue/launchd.py is the stopgap)", minimum=1, ui_maximum=60, restart=True),
+    # --- the raw logs (owner, 2026-12-01: they rotate monthly and are purged; the distilled facts live in the database) ---
+    _s("log_retention_days", "logs", "int", 90, "raw log retention",
+       "days a raw log file (the processing log, the usage lines) is kept before it is purged; the files rotate monthly", minimum=7,
+       restart=False),
     # --- a vendor refusal (PC-167): the pause after one, and how often in a row before the task fails ---
     _s("refusal_pause_minutes", "dispatcher", "int", 30, "pause after a refusal",
        "minutes during which no Worker starts after the vendor refused a Worker (a rate limit or a quota)", minimum=1, ui_minimum=5,
