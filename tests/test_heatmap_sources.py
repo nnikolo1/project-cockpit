@@ -83,7 +83,7 @@ def test_page_marks_no_data_cells_and_names_the_sources():
     js = esc + hm + fn + "var TODAY='2026-11-26',USE=%s;process.stdout.write(vUsage())" % json.dumps(use)
     r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    tips = dict((t.split(" on ")[1].split(":")[0].split("\n")[0], (c, t)) for c, t in re.findall(r'<i class="c ([^"]+)" title="([^"]*)"', r.stdout))
+    tips = dict((t.split(" on ")[1].split(":")[0].split("\n")[0], (c, t)) for c, t in re.findall(r'<i class="c ([^"]+)" role="img" tabindex="-?\d" data-tip="([^"]*)"', r.stdout))
     assert tips["2026-09-20"][0] == "nd" and tips["2026-09-20"][1].startswith("no data on 2026-09-20")
     assert tips["2026-10-09"][0] == "l0" and tips["2026-10-09"][1].startswith("0 tokens")
     assert "proxy: 5" in tips["2026-11-20"][1] and "transcripts: 30" in tips["2026-11-20"][1]
