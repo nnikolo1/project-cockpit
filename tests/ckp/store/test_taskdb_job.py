@@ -33,12 +33,13 @@ def test_migration_applies_on_top_of_0001_and_sets_version_2(tmp_path):
     assert taskdb.version(conn) == 1
     conn.execute("INSERT INTO project VALUES ('PC', 'cockpit', 'owner/cockpit')")
     conn.close()
-    conn = taskdb.open_db(tmp_path / "w.db")   # a database at version 1 is upgraded, its data kept
+    shutil.copy(taskdb.MIGRATIONS / "0002_job.sql", only1)
+    conn = taskdb.open_db(tmp_path / "w.db", only1)   # a database at version 1 is upgraded, its data kept
     assert taskdb.version(conn) == 2
     assert conn.execute("SELECT id FROM project").fetchall() == [("PC",)]
     assert conn.execute("SELECT count(*) FROM job").fetchone()[0] == 0
     conn.close()
-    conn = taskdb.open_db(tmp_path / "w.db")   # one at version 2 is left alone (a second CREATE TABLE job would fail)
+    conn = taskdb.open_db(tmp_path / "w.db", only1)   # one at version 2 is left alone (a second CREATE TABLE job would fail)
     assert taskdb.version(conn) == 2
     conn.close()
 

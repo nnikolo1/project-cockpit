@@ -38,14 +38,14 @@ def state(conn, task_id="PC-1"):
 
 def test_applies_to_an_empty_file_and_sets_the_version(tmp_path):
     conn = taskdb.open_db(tmp_path / "w.db")
-    assert taskdb.version(conn) == len(taskdb.migrations()) == 2
+    assert taskdb.version(conn) == len(taskdb.migrations()) == 3
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
 def test_applying_again_does_nothing(tmp_path):
     taskdb.open_db(tmp_path / "w.db").close()
     conn = taskdb.open_db(tmp_path / "w.db")  # a second run of migration 1 would fail on CREATE TABLE
-    assert taskdb.version(conn) == 2
+    assert taskdb.version(conn) == 3
     assert conn.execute("SELECT count(*) FROM state").fetchone()[0] == 7
 
 
@@ -84,9 +84,9 @@ def test_a_failing_migration_leaves_no_trace(tmp_path):
 
 # --- schema shape: the only trigger, the only indexes and the only view
 
-def test_one_trigger_two_indexes_one_view(db):
+def test_one_trigger_three_indexes_one_view(db):
     objs = db.execute("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'index', 'view') AND sql IS NOT NULL").fetchall()
-    assert sorted(objs) == [("index", "event_one_creation"), ("index", "job_task"), ("trigger", "event_guard"), ("view", "task_state")]
+    assert sorted(objs) == [("index", "event_one_creation"), ("index", "job_task"), ("index", "quota_reading_source_window_at"), ("trigger", "event_guard"), ("view", "task_state")]
 
 
 # --- seed rows
@@ -96,7 +96,7 @@ def test_seed_rows(db):
     assert names("state") == {"embryo", "released", "wip", "unmerged", "merged", "failed", "cancelled"}
     assert names("actor") == {"owner", "interactive", "worker"}
     assert names("analysis_type") == {"brief compliance", "commit compliance", "architecture or feasibility", "research"}
-    assert names("task_type") == {"question", "feature", "bug", "test", "research", "documentation", "devops"}
+    assert names("task_type") == {"question", "feature", "bug", "test", "research", "documentation", "devops", "deployment"}
     moves = {("embryo", "released"), ("embryo", "cancelled"), ("released", "cancelled"), ("wip", "cancelled"),
              ("unmerged", "cancelled"), ("unmerged", "merged"), ("failed", "released")}
     rows = set(db.execute("SELECT from_state, to_state, actor FROM transition"))

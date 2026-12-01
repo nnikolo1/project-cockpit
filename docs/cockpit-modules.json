@@ -70,6 +70,8 @@
   {"path": "tests/ckp/core/test_core_workflow.py", "module": "persistence/database", "basis": "tests of ckp/core/workflow.py, the gate (PC-165)"},
   {"path": "tests/ckp/store/test_taskdb_job.py", "module": "persistence/database", "basis": "tests of migration 0002, the job table (PC-169)"},
   {"path": "tests/ckp/core/test_core_workflow_jobs.py", "module": "persistence/database", "basis": "tests of the gate's job functions: record_job, jobs, usage (PC-169)"},
+  {"path": "tests/ckp/store/test_taskdb_quota.py", "module": "persistence/database", "basis": "tests of migration 0003, the quota_reading table and the task type deployment (PC-171)"},
+  {"path": "tests/ckp/core/test_core_workflow_quota.py", "module": "persistence/database", "basis": "tests of the gate's quota functions record_quota and quota_readings, and of the deployment type's exclusion from release and start (PC-171)"},
   {"path": "tools/token_inputs_refresh.py", "module": "taskqueue/dispatcher", "basis": "the scheduled refresh of the transcript usage and statistics cache per project (PC-156), next to the collectors it runs"},
   {"path": "tests/tools/test_token_inputs_refresh.py", "module": "taskqueue/dispatcher", "basis": "tests of tools/token_inputs_refresh.py"},
   {"path": "ckp/core/projects.py", "module": "githubclient", "basis": "add, list, show and remove a project (PC-140 slice 2)"},
