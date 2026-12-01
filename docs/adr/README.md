@@ -26,4 +26,5 @@ Short records of why the cockpit is the way it is. One decision per file, one sc
 | [0021](0021-ci-cd-and-artefact-store.md) | The Cockpit has a small element of CI/CD and an artefact store | accepted |
 | [0022](0022-policy-packs-and-optional-module-map.md) | Policy packs stored where Claude reads them; the module map is a setting | draft (owner thinking aloud, not decided) |
 | [0023](0023-workflow-state-in-a-database.md) | The Cockpit owns the workflow state in a database; the command line steers everything (supersedes 0001 and 0003 for workflow state) | accepted in part |
+| [0025](0025-persistence-module.md) | A persistence module (database, settings, logs, backup) is the single source of truth on everything persisted; a manifest, thin primitives, mechanical checks | accepted |
 | [0024](0024-settings-module.md) | One settings module handles all the settings, defined once as data, platform-independent; one owner per fact (accepted in part) | accepted in part |

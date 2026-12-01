@@ -2,7 +2,7 @@
 
 Status: accepted in part (owner, 2026-12-01); the parts still open are listed at the end
 Date: 2026-12-01
-Modules: settings (the module of the module map to be created), devops/deployment
+Modules: persistence/settings (ADR 0025 put the settings module under persistence), devops/deployment
 
 ## Context
 Anything the Cockpit persists outside the database is a setting, a record of where things are, or a secret. Today these sit in four folders, some facts live in several places (the project list in the queue settings, the registry file and an old projects file), validation is hand-coded per group of settings, and nothing offers one way to change them from both the command line and the page.
@@ -29,5 +29,5 @@ Anything the Cockpit persists outside the database is a setting, a record of whe
 ## Not decided
 - The single location of the action log (it exists today in two per-project data folders).
 - The removal of the stale copies (a plan of 11 items has been shown to the owner and awaits the owner's word).
-- The name and place of the module in the module map (proposed: `settings`, top-level).
+- (Settled by ADR 0025: the module is `persistence/settings`.)
 - The border towards other tools: their settings (the coding assistant's, the hosting service's) are proposed to be checked against what the documents expect, not managed.
