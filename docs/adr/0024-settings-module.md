@@ -19,8 +19,10 @@ Anything the Cockpit persists outside the database is a setting, a record of whe
 
 - **A setting is a scalar or a flat list of scalars, never an object** (owner, 2026-12-01): the queue's list of project objects goes away, since the projects are in the database and the settings refer to them by id.
 
+- **The file format is JSON, as now** (owner, 2026-12-01).
+
 ## Not decided
-- The file format (JSON as now is proposed) and the single location of the action log (it exists today in two per-project data folders).
+- The single location of the action log (it exists today in two per-project data folders).
 - How a change by the Interactive Agent on instruction is marked.
 - The migration of the existing files (a tool whose plan is shown to the owner before it is applied) and the removal of the stale copies.
 - The name and place of the module in the module map (proposed: `settings`, top-level).
