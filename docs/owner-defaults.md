@@ -127,3 +127,7 @@ Default for every project (the full text and the boundary are in the constitutio
 ## Classes where the project justifies them (standing rule, owner, 2026-12-01)
 
 Default for every project: go for classes any time the project justifies it (owner, 2026-12-01: "we shall go for classes any time the project justifies it. This is a general standing policy"; confirmed as a default for all projects). What counts as justified is judged per case and said in the change.
+
+## A state change is checked before the next step records it (standing policy, owner, 2026-12-01)
+
+Default for every project: a step that changes state (files or releases a task, merges, deploys, writes a setting) is checked for success before any later step logs it as done: the issue id, the `applied` value or the exit status must be present, or the chain stops. A command chain never logs a result it did not see; a filter on the output (`tail`, `grep`) is no check (owner, 2026-12-01: "make this a standing policy for all projects"; occasion: a failed filing was logged as filed with an empty number).
