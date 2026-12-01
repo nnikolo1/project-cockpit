@@ -2,7 +2,7 @@
 
 Status: accepted (owner, 2026-12-01)
 Date: 2026-12-01
-Modules: persistence (the module of the module map to be created), devops/backup
+Modules: persistence
 Amends: [0024](0024-settings-module.md) (the settings module becomes `persistence/settings`)
 
 ## Context

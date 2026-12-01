@@ -1,7 +1,7 @@
 # Contract: everything the Cockpit persists
 
 Date: 2026-12-01
-Modules: internal
+Modules: persistence
 
 A proposal for the owner's review (owner, 2026-12-01: the persistence schema, with the policies, is a value add-on of the Cockpit as a wrapper around the coding assistant). It lists every kind of persisted data: what it holds, its format, who owns it (the one writer), where it lives, how its version is marked, whether it is backed up, and whether it can be rebuilt. Wording is generic: `<data>` is the data folder of an environment, `<config>` its configuration folder, `<repo>` a project's repository; the real locations come from the layout adapter and the settings (ADR 0024), never from this text.
 
@@ -49,6 +49,7 @@ The host proxy is itself a source: it sees every request a Worker makes (owner, 
 | Tokens a Worker used, per request, per task and job | the proxy's usage records | the good-bye note's own count; the quota reading's change |
 | Tokens of an interactive session, per message | the assistant's transcripts (derived into `transcript-usage`) | the vendor's statistics cache, which leaves out the days that have transcripts |
 | The state of the vendor's 5-hour and 7-day windows, as the Workers see it | the proxy's headers on the Workers' requests | the status-line reading; they describe the same account, so a difference is a finding (owner, 2026-12-01) |
+| (Units, checked 2026-12-01 on 180 paired readings) | the status line writes `used_percentage` as an integer 0 to 100 and `resets_at` as epoch seconds; the proxy's headers give `utilization` as a fraction 0 to 1 in a string and the reset as epoch seconds in a string | to compare: `used_percentage` is about `round(100 * utilization)`, and the resets are equal; the utilization agrees exactly in about three quarters of the pairs and is off by one point in most of the rest, which is rounding, so a difference of up to two points is not a finding |
 | The same windows, as the interactive sessions see it | the status-line snapshot of the interactive session | the proxy's headers; the page shows both, each with its source and age (owner, 2026-12-01) |
 | That a Worker was refused | the proxy (the upstream status and headers) | the Worker's own output, as a fallback |
 | When a run started and ended and how it ended | the Dispatcher's processing log | the Worker's outbox |

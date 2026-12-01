@@ -375,7 +375,7 @@
     "retention": "the two JSON files are rewritten in place; the watch log grows until the owner deletes it"
    }
   },
-  "settings": {
+  "persistence/settings": {
    "files": [
     {
      "path": "~/.config/project-cockpit/settings.json",
@@ -403,6 +403,38 @@
    "policy": {
     "backup": "not backed up yet: no live file is written before the migration step of ADR 0024, which decides it",
     "retention": "rewritten in place; every change is in the action log with its before and after values"
+   }
+  },
+  "persistence": {
+   "files": [],
+   "logging": [],
+   "policy": {
+    "backup": "its sub-modules declare their own; the manifest of ADR 0025 will list every persisted thing and its backup rule",
+    "retention": "see the sub-modules"
+   }
+  },
+  "persistence/database": {
+   "files": [
+    {
+     "path": "~/.local/share/project-cockpit/workflow.db",
+     "kind": "file",
+     "personal_data": true,
+     "written_by": "persistence/database (the gate, ckp/core/workflow.py)",
+     "note": "the workflow-state database of ADR 0023; not created before the cut-over; task texts may name people; its place is still to be settled"
+    }
+   ],
+   "logging": [],
+   "policy": {
+    "backup": "to the owner's Drive through SQLite's own backup call (to be built into the daily backup); not backed up before it exists",
+    "retention": "kept; the state history is append-only"
+   }
+  },
+  "persistence/logs": {
+   "files": [],
+   "logging": [],
+   "policy": {
+    "backup": "the daily backup (persistence/backup) packs the logs its manifest lists",
+    "retention": "empty until the writers move onto the persistence primitives; the log files are declared by their writers today (see taskqueue)"
    }
   },
   "devops/policy": {
@@ -444,7 +476,7 @@
     "retention": "kept until the owner deletes them (git history)"
    }
   },
-  "devops/backup": {
+  "persistence/backup": {
    "files": [
     {
      "path": "~/.local/share/project-cockpit/<project>/compliance-report.md",
@@ -457,14 +489,14 @@
      "path": "~/.local/share/project-cockpit/<project>/backup-status.json",
      "kind": "file",
      "personal_data": false,
-     "written_by": "devops/backup (tools/project_backup.py)",
+     "written_by": "persistence/backup (tools/project_backup.py)",
      "note": "the status record of the last daily backup (time, ok, archive path, size, number of files, reason, last good time); replaced atomically after every run; read by the gap checker (kind backup) and the Task Queue tab"
     },
     {
      "path": "~/.local/share/project-cockpit/<project>/transcripts",
      "kind": "dir",
      "personal_data": true,
-     "written_by": "devops/backup (tools/project_backup.py)",
+     "written_by": "persistence/backup (tools/project_backup.py)",
      "volume": true,
      "note": "SENSITIVE: the mirror of the coding tool's raw session transcripts of the project (owner, 2026-11-24): conversation text, may hold secrets or personal data; new and grown files are copied, nothing is ever deleted (the tool deletes old ones); goes only into the owner's own Drive"
     },
@@ -472,7 +504,7 @@
      "path": "<the --drive folder>/project_cockpits/<project>/",
      "kind": "dir",
      "personal_data": true,
-     "written_by": "devops/backup (tools/project_backup.py)",
+     "written_by": "persistence/backup (tools/project_backup.py)",
      "note": "one dated archive a day (<project>-YYYY-MM-DD.tar.gz, a taken name gets -2, -3, ...), written create-only into the folder the Drive desktop app syncs; holds the transcripts, so personal data; never edited or deleted by the job"
     }
    ],

@@ -65,8 +65,9 @@ def test_load_map_rejects_bad_maps(tmp_path):
 # ---- guard on the real map of this repository
 def test_real_map_every_assigned_path_exists_and_loads():
     mmap = mp.load_map(ROOT / "docs" / "cockpit-modules.json")
-    assert [m["id"] for m in mmap["modules"]] == ["githubclient", "cockpitwebpage", "docs", "internal", "taskqueue", "devops", "settings", "taskqueue/dispatcher", "taskqueue/worker", "taskqueue/e2e", "internal/metadata", "internal/agents",
-                                                 "devops/installation", "devops/backup", "devops/ci", "devops/monitoring", "devops/policy", "devops/deployment"]
+    assert [m["id"] for m in mmap["modules"]] == ["githubclient", "cockpitwebpage", "docs", "internal", "taskqueue", "devops", "persistence", "taskqueue/dispatcher", "taskqueue/worker", "taskqueue/e2e", "internal/metadata", "internal/agents",
+                                                 "devops/installation", "devops/ci", "devops/monitoring", "devops/policy", "devops/deployment",
+                                                 "persistence/database", "persistence/settings", "persistence/logs", "persistence/backup"]
     r = mp.check_map(mp.tracked_files(ROOT), mmap)
     assert r["stale_paths"] == []
 
@@ -83,8 +84,9 @@ def test_real_map_devops_assignments_and_unsorted_share():
     import cardmeta_ambiguity as amb
     mmap = mp.load_map(ROOT / "docs" / "cockpit-modules.json")
     want = {"tests/test_install_commands.py": "devops/installation", "kit/setup.sh": "devops/installation",
-            "tools/project_backup.py": "devops/backup", "tools/backup_restore.py": "devops/backup", "tools/drive_retention.gs": "devops/backup",
-            "docs/contracts/backup.md": "devops/backup", "tests/tools/test_project_backup.py": "devops/backup",
+            "tools/project_backup.py": "persistence/backup", "tools/backup_restore.py": "persistence/backup",
+            "tools/drive_retention.gs": "persistence/backup", "docs/contracts/backup.md": "persistence/backup",
+            "tests/tools/test_project_backup.py": "persistence/backup",
             ".github/workflows/test.yml": "devops/ci", "docs/research/env-isolation-design-2026.11.24.md": "devops/deployment",
             "tools/file_finding.py": "devops/policy", "kit/subissue.sh": "devops", ".gitignore": "devops", "docs/deployment.md": "devops", "README.md": "docs"}
     assert {f: mp.module_of(f, mmap) for f in want} == want
