@@ -1,3 +1,4 @@
+import os
 import plistlib
 import tempfile
 
@@ -172,7 +173,7 @@ def test_render_writes_the_backup_job_only_with_a_drive_and_no_secret(tmp_path, 
     b = plistlib.loads(f.read_bytes())
     a = b["ProgramArguments"]
     assert b["StartCalendarInterval"] == {"Hour": 4, "Minute": 15} and a.count(str(drive)) == 1 and a[a.index("--drive") + 1] == str(drive)
-    assert a[a.index("--queue-settings") + 1] == q + "/dispatcher-settings.json"
+    assert os.path.realpath(a[a.index("--queue-settings") + 1]) == os.path.realpath(q + "/dispatcher-settings.json")   # /tmp is a link to /private/tmp on macOS
     assert "tok" not in " ".join(a[a.index("--"):]).replace("project_backup", "")   # no token is the backup's business
     assert sum(str(drive) in p.read_text() for p in (tmp_path / "o").glob("*.plist")) == 1   # the Drive folder is in that one job file only
     assert capsys.readouterr().out.count("launchctl bootstrap") == 5 + 6
