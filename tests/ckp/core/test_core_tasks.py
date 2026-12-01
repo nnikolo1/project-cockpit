@@ -96,8 +96,9 @@ def test_comment_refusals():
 
 def test_no_cancel_or_priority_function_and_release_only_as_release_task():
     """Owner, 2026-11-28: the interactive agent may release (a clear embryo); cancelling and priority stay the owner's."""
-    assert not [n for n in dir(T) if any(w in n for w in ("cancel", "priority"))]
+    assert not [n for n in dir(T) if "priority" in n]
     assert [n for n in dir(T) if "release" in n] == ["release_task"]
+    assert [n for n in dir(T) if "cancel" in n] == ["cancel_task"]
 
 
 def test_file_task_refuses_the_retired_label():
@@ -132,3 +133,32 @@ def test_release_refused_unless_clear_embryo():
 
 def test_release_unknown_task():
     assert "no task PC-9" in T.release_task(PROJECT, "PC-9", True, run=Run([node(1)]))["error"]
+
+
+def test_cancel_dry_run_then_apply():
+    run = Run([node(8, ["unmerged"])])
+    r = T.cancel_task(PROJECT, "PC-8", run=run)
+    assert r["ok"] and r["data"] == {"id": "PC-8", "before": ["unmerged"], "after": ["cancelled", "unmerged"], "closed_as": "not planned", "applied": False}
+    assert not any(c[:3] in (["gh", "issue", "edit"], ["gh", "issue", "close"]) for c in run.calls)
+    r = T.cancel_task(PROJECT, "PC-8", True, run=run)
+    assert r["ok"] and r["data"]["applied"]
+    assert ["gh", "issue", "edit", "8", "--repo", "own/cockpit", "--add-label", "cancelled"] in run.calls
+    assert ["gh", "issue", "close", "8", "--repo", "own/cockpit", "--reason", "not planned"] in run.calls
+
+
+def test_cancel_refused_for_a_task_that_is_over():
+    for n, labels in ((1, ["merged"]), (2, ["failed"])):
+        run = Run([node(n, labels)])
+        r = T.cancel_task(PROJECT, f"PC-{n}", True, run=run)
+        assert not r["ok"] and "can be cancelled" in r["error"]
+        assert not any(c[:3] in (["gh", "issue", "edit"], ["gh", "issue", "close"]) for c in run.calls)
+    assert "no task PC-9" in T.cancel_task(PROJECT, "PC-9", True, run=Run([node(1)]))["error"]
+
+
+def test_close_only_a_merged_task():
+    run = Run([node(3, ["merged"]), node(4, ["unmerged"])])
+    r = T.close_task(PROJECT, "PC-3", run=run)
+    assert r["ok"] and r["data"]["closed_as"] == "completed" and not r["data"]["applied"] and not any(c[:3] == ["gh", "issue", "close"] for c in run.calls)
+    assert T.close_task(PROJECT, "PC-3", True, run=run)["ok"]
+    assert ["gh", "issue", "close", "3", "--repo", "own/cockpit", "--reason", "completed"] in run.calls
+    assert "can be closed" in T.close_task(PROJECT, "PC-4", True, run=run)["error"]

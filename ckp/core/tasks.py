@@ -1,8 +1,8 @@
-"""The task functions of one project (PC-140 slice 2, part B; contract docs/contracts/registry-interfaces.md): list, show, file, comment, release.
+"""The task functions of one project (PC-140 slice 2, part B; contract docs/contracts/registry-interfaces.md): list, show, file, comment, release, cancel, close.
 
 Thin and project-scoped over dispatcher.tasks. `project` is the project record `{"repo": "owner/name", "short": ..., ...}`; every
-GitHub call goes through the injected `run(args) -> stdout` (default: the real `gh`). `file_task` makes an embryo only; `release_task` adds the label `released` to a clear embryo (owner, 2026-11-28); cancel and
-priority are not exposed here (they stay the owner's). Every function returns a Result `{ok, error, data}`.
+GitHub call goes through the injected `run(args) -> stdout` (default: the real `gh`). `file_task` makes an embryo only; `release_task` adds the label `released` to a clear embryo (owner, 2026-11-28);
+`cancel_task` and `close_task` end a task for the interactive agent on the owner's instruction (owner, 2026-12-01); priority is not exposed here (it stays the owner's). Every function returns a Result `{ok, error, data}`.
 """
 import logging
 import re
@@ -114,6 +114,40 @@ def release_task(project, task_id, apply=False, *, run=_run):
     except Exception as e:  # noqa: BLE001
         log.exception("release_task failed")
         return _result(False, error=f"{type(e).__name__}: {e}")
+
+
+def _end_task(project, task_id, stages, labels, reason, apply, verb, run):
+    """Shared by cancel and close: the task must be in one of `stages`; `labels` are added and the issue closed with `reason`."""
+    try:
+        src, short, tasks = _derived(project, run)
+        number = int(src._number(task_id))
+        t = next((t for t in tasks if t["number"] == number), None)
+        if t is None:
+            return _result(False, error=f"no task {task_id} in {project['repo']}")
+        if t["stage"] not in stages:
+            return _result(False, error=f"{short}-{number} is {t['stage']}; only a task that is {' or '.join(stages)} can be {verb}")
+        before = sorted(t["labels"])
+        data = {"id": f"{short}-{number}", "before": before, "after": sorted({*before, *labels}), "closed_as": reason, "applied": bool(apply)}
+        if apply:
+            for label in labels:
+                github.add_label(project["repo"], number, label, run=run)
+            github.close_issue(project["repo"], number, reason, run=run)
+        log.info("%s: %s %s: labels %s -> %s, closed as %s", short, verb, "applied" if apply else "dry run", before, data["after"], reason)
+        return _result(True, data)
+    except Exception as e:  # noqa: BLE001
+        log.exception("%s failed", verb)
+        return _result(False, error=f"{type(e).__name__}: {e}")
+
+
+def cancel_task(project, task_id, apply=False, *, run=_run):
+    """Cancel a task for the interactive agent on the owner's instruction (owner, 2026-12-01): the label `cancelled` and the issue closed as
+    not planned; an embryo, released, WIP or unmerged task only. A dry run unless `apply`."""
+    return _end_task(project, task_id, ("embryo", "released", "wip", "unmerged"), ("cancelled",), "not planned", apply, "cancelled", run)
+
+
+def close_task(project, task_id, apply=False, *, run=_run):
+    """Close the issue of a merged task as completed (the label `merged` is already on it). A dry run unless `apply`."""
+    return _end_task(project, task_id, ("merged",), (), "completed", apply, "closed", run)
 
 
 def comment(project, task_id, text, *, run=_run):

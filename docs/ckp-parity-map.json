@@ -309,6 +309,14 @@
    "target": "ckp task release",
    "basis": "already on the new structure"
   },
+  "command:ckp task cancel": {
+   "target": "ckp task cancel",
+   "basis": "already on the new structure"
+  },
+  "command:ckp task close": {
+   "target": "ckp task close",
+   "basis": "already on the new structure"
+  },
   "command:ckp task file": {
    "target": "ckp task file",
    "basis": "already on the new structure"

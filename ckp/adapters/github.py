@@ -93,6 +93,12 @@ def add_label(repo, number, label, *, run=_run):
     log.info("label %s added to %s#%s", label, repo, number)
 
 
+def close_issue(repo, number, reason, *, run=_run):
+    """`gh issue close`: close issue `number` with `reason` ("completed" or "not planned")."""
+    run(["gh", "issue", "close", str(number), "--repo", repo, "--reason", reason])
+    log.info("issue %s#%s closed (%s)", repo, number, reason)
+
+
 def comment_issue(repo, number, text, *, run=_run):
     """`gh issue comment`: add one comment to issue `number`."""
     run(["gh", "issue", "comment", str(number), "--repo", repo, "--body", text])

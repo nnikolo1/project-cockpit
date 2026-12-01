@@ -188,8 +188,16 @@ def cmd_task_release(a, run=None):
     return _task_cmd(a, core_tasks.release_task, a.id, a.apply, run=run)
 
 
+def cmd_task_cancel(a, run=None):
+    return _task_cmd(a, core_tasks.cancel_task, a.id, a.apply, run=run)
+
+
+def cmd_task_close(a, run=None):
+    return _task_cmd(a, core_tasks.close_task, a.id, a.apply, run=run)
+
+
 def _add_task_parsers(sub):
-    t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release").add_subparsers(dest="sub", required=True)
+    t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, cancel, close").add_subparsers(dest="sub", required=True)
 
     def common(p):
         p.add_argument("--project", required=True)
@@ -219,6 +227,13 @@ def _add_task_parsers(sub):
     p.add_argument("id")
     p.add_argument("--apply", action="store_true")
     p.set_defaults(func=cmd_task_release)
+    for name, fn, text in (("cancel", cmd_task_cancel, "cancel a task and close its issue as not planned (a dry run unless --apply)"),
+                           ("close", cmd_task_close, "close the issue of a merged task as completed (a dry run unless --apply)")):
+        p = t.add_parser(name, help=text)
+        common(p)
+        p.add_argument("id")
+        p.add_argument("--apply", action="store_true")
+        p.set_defaults(func=fn)
 
 
 def build_parser():

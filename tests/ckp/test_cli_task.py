@@ -62,3 +62,16 @@ def test_release_is_a_dry_run_without_apply(capsys):
     assert code == 0 and out["data"]["applied"] is True and any("--add-label" in c for c in run.calls)
     code, out = run_cli(["task", "release", "PC-8", *base], Run([node(8)]), capsys)
     assert code == 1 and not out["ok"]
+
+
+def test_cancel_and_close_are_dry_runs_without_apply(capsys):
+    base = ["--project", "p", "--repo", "own/cockpit", "--short", "PC"]
+    run = Run([node(5, ["released"]), node(6, ["merged"])])
+    code, out = run_cli(["task", "cancel", "PC-5", *base], run, capsys)
+    assert code == 0 and out["data"]["applied"] is False and not any(c[:3] == ["gh", "issue", "close"] for c in run.calls)
+    code, out = run_cli(["task", "cancel", "PC-5", *base, "--apply"], run, capsys)
+    assert code == 0 and out["data"]["applied"] is True and any("--add-label" in c for c in run.calls)
+    code, out = run_cli(["task", "close", "PC-6", *base, "--apply"], run, capsys)
+    assert code == 0 and any(c[:3] == ["gh", "issue", "close"] for c in run.calls)
+    code, out = run_cli(["task", "close", "PC-5", *base], run, capsys)
+    assert code == 1 and not out["ok"]
