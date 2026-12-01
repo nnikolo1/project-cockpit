@@ -68,7 +68,14 @@ def test_file_creates_an_embryo():
     r = T.file_task(PROJECT, " A title ", "body", ["bug", "module:x"], run=run)
     assert r["ok"] and r["data"] == {"id": "PC-42", "number": 42, "url": "https://github.com/own/cockpit/issues/42"}
     c = run.calls[0]
-    assert c[:5] == ["gh", "issue", "create", "--repo", "own/cockpit"] and "A title" in c and c.count("--label") == 2
+    assert c[:5] == ["gh", "issue", "create", "--repo", "own/cockpit"] and "A title" in c and c.count("--label") == 3
+    assert "author:interactive" in c   # a task without an author label is the Interactive Agent's, never counted as the owner's
+
+
+def test_file_keeps_an_author_label_it_is_given():
+    run = Run()
+    assert T.file_task(PROJECT, "t", "b", ["author:job"], run=run)["ok"]
+    assert run.calls[0].count("--label") == 1 and "author:job" in run.calls[0] and "author:interactive" not in run.calls[0]
 
 
 def test_file_refuses_privileged_labels_and_empty_title():

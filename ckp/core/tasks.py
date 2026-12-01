@@ -81,6 +81,9 @@ def file_task(project, title, body, labels=(), *, run=_run):
         if bad:
             return _result(False, error=f"labels not allowed on a new task (the owner sets them): {', '.join(bad)}")
         _, short = _source(project, run)
+        # A task is filed by and through the Interactive Agent (owner, 2026-11-30): without an author label the Dispatcher counted it as the
+        # owner's and released it at once (found 2026-12-01), so a task without one is the Interactive Agent's, released after 10 days.
+        labels = list(labels) if any(str(l).startswith("author:") for l in labels) else [*labels, "author:interactive"]
         url = github.create_issue(project["repo"], title.strip(), body or "", list(labels), run=run)
         m = re.search(r"/(\d+)\s*$", url)
         number = int(m.group(1)) if m else None
