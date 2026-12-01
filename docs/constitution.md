@@ -102,6 +102,7 @@ The "task" is the most basic entity in the project management system. It can be 
 |---|---|
 | id, parent id | Position in the tree: project, module, work package, task, subtask. Parent is nullable. |
 | title, description | What and why. |
+| type | The kind of task, a value of a lookup table that can change by data: for example question, feature, bug, test, research, documentation, devops (owner, 2026-12-01). A task of type question is an open question to the owner and is never assigned to a Worker. |
 | class | must-have or nice-to-have. Must-haves are on the critical path of the project. |
 | deadline | Optional date. |
 | priority | 1-3 (highest - lowest) |
