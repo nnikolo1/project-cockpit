@@ -102,7 +102,6 @@ The "task" is the most basic entity in the project management system. It can be 
 |---|---|
 | id, parent id | Position in the tree: project, module, work package, task, subtask. Parent is nullable. |
 | title, description | What and why. |
-| type | a(preliminary) enum: feature, test, bug, decision, research, a DevOps (settings, infrastructure) or  documentation artefact (report, visualisation, etc.). |
 | class | must-have or nice-to-have. Must-haves are on the critical path of the project. |
 | deadline | Optional date. |
 | priority | 1-3 (highest - lowest) |
