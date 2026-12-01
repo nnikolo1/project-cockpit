@@ -23,7 +23,8 @@ ADR 0001 kept all state in GitHub, with labels as the workflow states. In use, l
 ## Consequences
 - The audit trail that ADR 0001 took from the hosting service is the database's event history; it needs a backup and the owner's approval of the schema.
 - A one-time import of today's tasks, with their text, comments and states, from the hosting service, as a committed and tested tool run as a dry run first.
-- New entities for the comments of a task and for open questions to the owner; the standing rule of 2026-11-20 (an open question is a hosting-service issue), the constitution's wording "a light-weight viewer over GitHub" and ADR 0001 are to be amended for the owner's approval.
+- No comments table (owner, 2026-12-01): the old issues stay on the hosting service as a read-only record and the import copies the task, not its thread; a note on a move goes into the event, a note on an analysis into the analysis.
+- The standing rule of 2026-11-20 (an open question is a hosting-service issue), the constitution's wording "a light-weight viewer over GitHub" and ADR 0001 are to be amended for the owner's approval.
 - New work is written against the task functions (transitions), not against labels, so that the change of backend is local.
 - Rules that existed only because labels were state (the owner-proposed-labels rule for workflow state, the 10-day embryo rule's label form) are restated as rules of the store.
 
