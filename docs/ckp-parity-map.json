@@ -321,6 +321,10 @@
    "target": "ckp task close",
    "basis": "already on the new structure"
   },
+  "command:ckp task export-legacy": {
+   "target": "ckp task export-legacy",
+   "basis": "already on the new structure"
+  },
   "command:ckp task file": {
    "target": "ckp task file",
    "basis": "already on the new structure"

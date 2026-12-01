@@ -61,14 +61,15 @@ def fetch_issue_nodes(p, numbers):
     return issues, events
 
 
-def fetch_timelines(p, numbers):
-    """Label/assign/close events of the given issues, TL_BATCH issues per query (small enough that GitHub does not thin the timeline) -> {number: [events]}."""
+def fetch_timelines(p, numbers, gh=None):
+    """Label/assign/close events of the given issues, TL_BATCH issues per query (small enough that GitHub does not thin the timeline) -> {number: [events]}.
+    gh: the `gh(args) -> stdout` runner (default: the viewer's gated run_gh)."""
     owner, name = p["repo"].split("/")
     out = {}
     for k in range(0, len(numbers), TL_BATCH):
         chunk = numbers[k:k + TL_BATCH]
         body = " ".join(f"i{n}:issue(number:{n}){{number stateReason {TIMELINE}}}" for n in chunk)
-        data = json.loads(api_gh.run_gh(["api", "graphql", "-f", f"query=query($o:String!,$r:String!){{repository(owner:$o,name:$r){{{body}}}}}", "-f", f"o={owner}", "-f", f"r={name}"]))["data"]["repository"]
+        data = json.loads((gh or api_gh.run_gh)(["api", "graphql", "-f", f"query=query($o:String!,$r:String!){{repository(owner:$o,name:$r){{{body}}}}}", "-f", f"o={owner}", "-f", f"r={name}"]))["data"]["repository"]
         for n in chunk:
             if data.get(f"i{n}"):
                 out[n] = core_tasks_model.norm_events(data[f"i{n}"])
