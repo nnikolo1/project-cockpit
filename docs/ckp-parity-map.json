@@ -285,6 +285,10 @@
    "target": "ckp heartbeat set",
    "basis": "already on the new structure"
   },
+  "command:ckp open": {
+   "target": "ckp open",
+   "basis": "already on the new structure"
+  },
   "command:ckp project add": {
    "target": "ckp project add",
    "basis": "already on the new structure"
