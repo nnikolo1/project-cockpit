@@ -109,6 +109,9 @@ class RecLog:
     def event(self, tid, folder, state, reason=None, worker=None):
         self.events.append((tid, state))
 
+    def runs(self, tid):
+        return self.events.count((tid, "launched"))
+
     def failure(self, tid, folder, reason):
         self.events.append((tid, "failed:" + reason))
 

@@ -408,9 +408,14 @@ class Dispatcher:
             if not self.runtime.egress_blocked(user):
                 raise Skip(f"egress check failed for {user}")
             folder = self.runtime.prepare_task(task.id, repo_dir, f"# {task.title}\n\n{task.text}\n", **kw)
+            # PC-170: the job id of this run, saved before the launch so that the proxy finds it on the Worker's first request
+            job = f"{task.id}/{self.plog.runs(task.id) + 1}"
+            st.setdefault("jobs", {})[user] = job
             try:
+                save_state(self.state_path, st)
                 proc = self.runtime.launch(user, task.id, **kw)
             except BaseException:  # no Worker started: the folder must not mark the task as attempted
+                st["jobs"].pop(user, None)
                 getattr(self.runtime, "discard_task", lambda t, **k: None)(task.id, **kw)
                 raise
         except rt.ContainerTimeout as e:
@@ -422,7 +427,7 @@ class Dispatcher:
             raise Skip(f"cannot prepare {task.id}: {e}")
         st["workers"][user] = {
             "task_id": task.id, "repo": repo_dir, "folder": folder, "pid": proc.pid, "launched": self.probes.now(),
-            "started": False, **kw}
+            "started": False, "job": job, **kw}
         self.plog.event(task.id, folder, "launched", worker=user)
         log.info("started %s for task %s (pid %s)", user, task.id, proc.pid)
         return f"started {user} on {task.id}: {seen}"
@@ -496,6 +501,7 @@ class Dispatcher:
             # gap is detected as a "sleep" again on every later firing (issue 143)
             if did != "skipped: interval":
                 st["last_fired"] = self.probes.now()
+            st["jobs"] = {u: j for u, j in (st.get("jobs") or {}).items() if u in st["workers"]}   # PC-170: a freed slot has no job
             save_state(self.state_path, st)
         line = self.heartbeat(st, did, slept)
         self.plog.heartbeat(line)
@@ -643,11 +649,11 @@ def proxy_listening(sock):
         s.close()
 
 
-def start_proxy(sock, token_file, usage_file, image_workers, host=None):
+def start_proxy(sock, token_file, usage_file, image_workers, host=None, state_file=None):
     """Start the proxy detached from the firing, kept awake by the host helper; returns its pid (also its process group)."""
     host = host or default_probes()
     cmd = [*host.keep_awake_prefix(), sys.executable, "-m", "dispatcher.proxy", "--socket", sock, "--token-file", token_file,
-           "--usage-file", usage_file]
+           "--usage-file", usage_file, *(["--state", state_file] if state_file else [])]   # PC-170: the job ids of the slots
     for i in range(1, image_workers + 1):
         cmd += ["--worker", f"worker{i}={rt.dummy_token(f'worker{i}')}"]
     log.info("starting the proxy on %s", sock)
@@ -672,10 +678,10 @@ def stop_proxy(pid, sock):
     return False
 
 
-def ensure_proxy(sock, token_file, usage_file, image_workers):
+def ensure_proxy(sock, token_file, usage_file, image_workers, state_file=None):
     """3k: start the proxy on its host socket if it is not listening."""
     if not proxy_listening(sock):
-        start_proxy(sock, token_file, usage_file, image_workers)
+        start_proxy(sock, token_file, usage_file, image_workers, state_file=state_file)
 
 
 def _run(args, cwd, timeout):
@@ -756,9 +762,9 @@ def main(argv=None):
         free_disk=lambda: shutil.disk_usage(a.area).free,
         proxy_last=lambda: read_proxy_last(a.usage_file),
         transcript_mtime=lambda user: transcript_mtime(runtime, user),
-        ensure_proxy=lambda: ensure_proxy(a.socket, a.token_file, a.usage_file, cfg.image_workers),
+        ensure_proxy=lambda: ensure_proxy(a.socket, a.token_file, a.usage_file, cfg.image_workers, state_file=a.state),
         proxy_listening=lambda: proxy_listening(a.socket),
-        start_proxy=lambda: start_proxy(a.socket, a.token_file, a.usage_file, cfg.image_workers),
+        start_proxy=lambda: start_proxy(a.socket, a.token_file, a.usage_file, cfg.image_workers, state_file=a.state),
         stop_proxy=lambda pid: stop_proxy(pid, a.socket),
         commits_ahead=commits_ahead,
         heartbeat_parts=lambda: host_readings(a.area, runtime),
