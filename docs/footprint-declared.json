@@ -450,12 +450,12 @@
     {
      "logger": "project_backup",
      "file": null,
-     "rotation": "none: one line per step on standard error, kept by whatever runs the daily job; never logs file contents"
+     "rotation": "none: one line per step on standard error, appended by the daily job com.project-cockpit.backup to <CP_HOME>/backup.log; never logs file contents"
     }
    ],
    "policy": {
     "backup": "the job and the retention script: the git repository and its remote; the status record and the transcript mirror are themselves in each daily archive; the archives in Drive are the backup",
-    "retention": "archives in Drive: the newest 30 per project, kept by the Apps Script tools/drive_retention.gs that the owner installs (a count, not an age: a pause in the backups removes nothing); transcript mirror: never pruned; status record: replaced at each run"
+    "retention": "archives in Drive: moved to the bin when the date in the name is more than 10 days old, by the Apps Script tools/drive_retention.gs that the owner installs; the newest 3 per project are always kept (MIN_KEEP), so a pause in the backups cannot empty a folder;transcript mirror: never pruned; status record: replaced at each run"
    }
   },
   "internal/agents": {

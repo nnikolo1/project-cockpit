@@ -181,9 +181,41 @@ def test_the_page_shows_the_last_backup():
     assert "bkLine(L.backup)" in page and "Daily backup: " in page
 
 
-def test_retention_script_keeps_a_count_not_an_age():
-    gs = (ROOT / "tools" / "drive_retention.gs").read_text()
-    assert "const KEEP = 30;" in gs and "project_cockpits" in gs and "slice(KEEP)" in gs and "getLastUpdated" not in gs
+def queue_argv(tmp_path, argv, listed):
+    """The daily job's arguments: every project the queue's settings list, transcripts by the folder rule."""
+    s = tmp_path / "dispatcher-settings.json"
+    s.write_text(json.dumps(dict(workers=6, projects=listed)))
+    keep = [x for i, x in enumerate(argv) if not (x in ("--project", "--transcripts") or argv[i - 1] in ("--project", "--transcripts"))]
+    return keep + ["--queue-settings", str(s), "--transcripts-dir", str(tmp_path / "claude-projects")]
+
+
+def test_the_daily_job_backs_up_every_project_the_queue_settings_list(tmp_path):
+    argv, paths = setup(tmp_path)
+    (tmp_path / "data" / "other").mkdir()
+    (tmp_path / "data" / "other" / "dispatcher-state.json").write_text("{}")
+    listed = [dict(short="demo", repo="SOMEONE/demo", repo_dir="/r/demo"), dict(short="other", repo="someone/other", repo_dir="/r/other"),
+              dict(short="new", repo="someone/new", repo_dir="/r/new")]   # `new` is not in the projects file: backed up under its short name
+    (tmp_path / "claude-projects" / "-src-clone").mkdir()   # the tool's encoded path of demo's clone (folder `clone`)
+    (tmp_path / "claude-projects" / "-src-clone" / "s2.jsonl").write_text("{}\n")
+    assert B.main(queue_argv(tmp_path, argv, listed), now=NOW) == 0
+    got = names(status(paths)["archive"])
+    assert status(paths)["ok"] and "data/demo/transcripts/-src-clone/s2.jsonl" in got   # the folder rule of the token inputs found it
+    assert not any(n.startswith("data/demo/transcripts/-somewhere-demo") for n in got)   # not demo's by that rule
+    for name in ("other", "new"):
+        st = json.loads((tmp_path / "data" / name / L.BACKUP_STATUS_FILE).read_text())
+        assert st["ok"] and st["archive"].endswith(f"project_cockpits/{name}/{name}-2026-11-24.tar.gz")
+    assert not (tmp_path / "data" / "demo_x" / L.BACKUP_STATUS_FILE).exists()   # in the projects file, not listed by the queue: not backed up
+    paths["drive"].rename(tmp_path / "unmounted")
+    assert B.main(queue_argv(tmp_path, argv, listed), now=NOW) == 1   # a failed backup fails the job (the heartbeat wrapper reports it)
+    assert status(paths)["ok"] is False
+
+
+def test_the_daily_job_refuses_unusable_settings_and_mixed_arguments(tmp_path):
+    argv, _ = setup(tmp_path)
+    assert B.main(queue_argv(tmp_path, argv, []), now=NOW) == 2
+    assert B.main(queue_argv(tmp_path, argv, [dict(short="demo", repo="someone/demo", repo_dir="/r")]) + ["--project", "demo"], now=NOW) == 2
+    assert B.main(argv + ["--transcripts-dir", str(tmp_path)], now=NOW) == 2
+    assert B.listed_projects(dict(projects=[dict(short="a", repo="o/a")] * 2), []) == [dict(name="a", repo="o/a")]
 
 
 def test_the_script_runs_from_the_command_line(tmp_path):

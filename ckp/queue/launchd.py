@@ -1,11 +1,13 @@
 """The LaunchAgent property lists: the Dispatcher (3c) and the quota collector; with `--projects-file` also the viewer and the watch of the
-heartbeats and backups (PC-142) and the refresh of the token inputs (PC-156), so every service definition of an environment comes from here. The proxy is started by the Dispatcher (4d).
+heartbeats and backups (PC-142) and the refresh of the token inputs (PC-156); with `--drive` also the daily backup to Drive of every project
+the queue's settings list; so every service definition of an environment comes from here. The proxy is started by the Dispatcher (4d).
 
 Pure rendering (plistlib); the command line only writes the files and prints the install commands, it installs nothing.
 
     python3 -m dispatcher.launchd render --project NAME --repo OWNER/NAME --repo-dir DIR --token-file F [--out DIR]
     python3 -m dispatcher.launchd render --queue --token-file F [--data-root DIR] [--out DIR]    # one job for all projects the settings list
     ... [--env NAME] [--cockpit-dir DIR | --release NAME] [--projects-file F --viewer-token-file F [--viewer-port N]]
+    ... --queue --projects-file F --drive DIR [--backup-time HH:MM]                              # also the daily backup job
 
 The environment (PC-84) is a setting, not a copy of the code: `--env` (default production) names the jobs' labels and the Workers'
 container, and sets CP_ENV for the jobs; production keeps the unprefixed labels and the container `cockpit-workers`, every other
@@ -141,6 +143,24 @@ def token_inputs_plist(projects_file, log_file, cockpit_dir=COCKPIT_DIR, python=
                 StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
 
 
+BACKUP_HOUR, BACKUP_MINUTE = 3, 30   # local time: a quiet hour; launchd runs a firing missed in sleep at the next wake
+
+
+def backup_plist(drive, settings, projects_file, log_file, cockpit_dir=COCKPIT_DIR, python="python3", env=PRODUCTION, hour=BACKUP_HOUR,
+                 minute=BACKUP_MINUTE, transcripts_dir="~/.claude/projects"):
+    """The daily backup to Drive (tools/project_backup.py) of every project the queue's settings list, under the heartbeat wrapper (job
+    `backup`); its failure and staleness are watched by `ckp watch` through each project's backup-status.json. `drive` is the owner's local
+    setting: it is written only here, as given, never into the repository. `transcripts_dir`: the coding tool's transcript folders (Claude Code)."""
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError(f"backup time {hour}:{minute:02d} is not a time of day")
+    backup = [str(python), str(pathlib.Path(cockpit_dir) / "tools" / "project_backup.py"), "--drive", str(drive), "--queue-settings", str(settings),
+              "--projects-file", str(projects_file), "--transcripts-dir", os.path.expanduser(transcripts_dir)]
+    return dict(Label=f"{PREFIX}.backup" if env == PRODUCTION else f"{PREFIX}.{env}.backup",
+                ProgramArguments=[str(python), "-m", "ckp", "heartbeat", "run", "--job", "backup", "--", *backup],
+                StartCalendarInterval=dict(Hour=hour, Minute=minute), WorkingDirectory=str(cockpit_dir), EnvironmentVariables=_env(cockpit_dir, env),
+                StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
+
+
 def render(argv=None):
     ap = argparse.ArgumentParser(prog="dispatcher.launchd render", description="write the LaunchAgent files; installs nothing")
     ap.add_argument("--queue", action="store_true", help="render the one job for all projects the settings list (no --project, --repo, --repo-dir)")
@@ -161,7 +181,17 @@ def render(argv=None):
     ap.add_argument("--projects-file", help="the viewer's --projects file: also write the viewer, the watch and the token-inputs jobs")
     ap.add_argument("--viewer-token-file", help="with --projects-file: the viewer's --token-file (default: <data dir>/token)")
     ap.add_argument("--viewer-port", type=int, default=VIEWER_PORT)
+    ap.add_argument("--drive", help="with --queue and --projects-file: the folder the Drive desktop app syncs; also write the daily backup job "
+                    "(a local setting: it appears only in the written job file)")
+    ap.add_argument("--backup-time", default=f"{BACKUP_HOUR:02d}:{BACKUP_MINUTE:02d}", metavar="HH:MM",
+                    help="with --drive: the local time of day the backup runs (default %(default)s)")
     a = ap.parse_args(argv)
+    if a.drive and not (a.queue and a.projects_file):
+        sys.exit("--drive needs --queue and --projects-file: the backup job backs up every project the queue's settings list")
+    try:
+        bh, bm = (int(x) for x in a.backup_time.split(":"))
+    except ValueError:
+        sys.exit(f"--backup-time {a.backup_time!r}: HH:MM")
     if not os.path.isabs(a.python):
         sys.exit("--python must be an absolute path")
     absolute = lambda s: str(pathlib.Path(s).expanduser().resolve())
@@ -192,6 +222,12 @@ def render(argv=None):
                               a.env, a.viewer_port),
                  watch_plist(logs / "watch.log", cockpit_dir, a.python, a.env),
                  token_inputs_plist(absolute(a.projects_file), logs / "token-inputs.log", cockpit_dir, a.python, a.env)]
+    if a.drive:
+        try:
+            jobs.append(backup_plist(os.path.abspath(os.path.expanduser(a.drive)), queue_paths(kw["queue_root"])["settings"], absolute(a.projects_file),
+                                     pathlib.Path(DATA_DIR) / "backup.log", cockpit_dir, a.python, a.env, bh, bm))
+        except ValueError as e:
+            sys.exit(str(e))
     for plist in (jobs[1], jobs[0], *jobs[2:]):
         f = out / f"{plist['Label']}.plist"
         f.write_bytes(plistlib.dumps(plist))
