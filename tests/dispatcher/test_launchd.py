@@ -142,3 +142,53 @@ def test_viewer_and_watch_labels_name_another_environment():
     assert L.viewer_label() == "com.project-cockpit.viewer" and L.viewer_label("staging") == "com.project-cockpit.staging.viewer"
     assert L.watch_plist("/l", env="staging")["Label"] == "com.project-cockpit.staging.watch"
     assert "--port" not in L.viewer_plist("/p", "/t", "/l")["ProgramArguments"]
+
+
+def test_backup_plist_runs_daily_under_the_heartbeat_with_the_drive_only_as_given():
+    """The daily backup job (owner, 2026-12-01): every project the queue's settings list, once a day at a quiet local time."""
+    d = _roundtrip(L.backup_plist("/Users/x/My Drive", "/q/dispatcher-settings.json", "/p.json", "/l/backup.log", cockpit_dir="/cp", python="/py"))
+    assert d["Label"] == "com.project-cockpit.backup" and d["StartCalendarInterval"] == {"Hour": 3, "Minute": 30}
+    assert "StartInterval" not in d and "KeepAlive" not in d and "RunAtLoad" not in d
+    a = d["ProgramArguments"]
+    assert a[:8] == ["/py", "-m", "ckp", "heartbeat", "run", "--job", "backup", "--"] and a[8:10] == ["/py", "/cp/tools/project_backup.py"]
+    for flag, val in (("--drive", "/Users/x/My Drive"), ("--queue-settings", "/q/dispatcher-settings.json"), ("--projects-file", "/p.json")):
+        assert a[a.index(flag) + 1] == val
+    assert "--transcripts-dir" in a and not a[a.index("--transcripts-dir") + 1].startswith("~")   # launchd expands nothing
+    assert L.backup_plist("/d", "/s", "/p", "/l", env="staging", hour=22, minute=5)["Label"] == "com.project-cockpit.staging.backup"
+    assert L.backup_plist("/d", "/s", "/p", "/l", hour=22, minute=5)["StartCalendarInterval"] == {"Hour": 22, "Minute": 5}
+    with pytest.raises(ValueError):
+        L.backup_plist("/d", "/s", "/p", "/l", hour=24)
+
+
+def test_render_writes_the_backup_job_only_with_a_drive_and_no_secret(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CP_HOME", str(tmp_path / "home"))
+    q = tempfile.mkdtemp(prefix="ckp-", dir="/tmp")
+    drive = tmp_path / "Google Drive" / "My Drive"
+    base = ["--queue", "--data-root", q, "--token-file", str(tmp_path / "tok"), "--release", "cockpit", "--projects-file", str(tmp_path / "pf.json")]
+    L.render(base + ["--out", str(tmp_path / "none")])
+    assert not any("backup" in f.name for f in (tmp_path / "none").glob("*.plist"))
+    L.render(base + ["--out", str(tmp_path / "o"), "--drive", str(drive), "--backup-time", "04:15"])
+    f = tmp_path / "o" / "com.project-cockpit.backup.plist"
+    b = plistlib.loads(f.read_bytes())
+    a = b["ProgramArguments"]
+    assert b["StartCalendarInterval"] == {"Hour": 4, "Minute": 15} and a.count(str(drive)) == 1 and a[a.index("--drive") + 1] == str(drive)
+    assert a[a.index("--queue-settings") + 1] == q + "/dispatcher-settings.json"
+    assert "tok" not in " ".join(a[a.index("--"):]).replace("project_backup", "")   # no token is the backup's business
+    assert sum(str(drive) in p.read_text() for p in (tmp_path / "o").glob("*.plist")) == 1   # the Drive folder is in that one job file only
+    assert capsys.readouterr().out.count("launchctl bootstrap") == 5 + 6
+
+
+@pytest.mark.parametrize("extra", [["--backup-time", "25:00"], ["--backup-time", "noon"]])
+def test_render_refuses_a_bad_backup_time(tmp_path, monkeypatch, extra):
+    monkeypatch.setenv("CP_HOME", str(tmp_path / "home"))
+    q = tempfile.mkdtemp(prefix="ckp-", dir="/tmp")
+    with pytest.raises(SystemExit):
+        L.render(["--queue", "--data-root", q, "--token-file", str(tmp_path / "t"), "--release", "cockpit", "--projects-file", str(tmp_path / "p"),
+                  "--drive", str(tmp_path), "--out", str(tmp_path / "o"), *extra])
+
+
+def test_render_refuses_a_drive_without_the_queue_and_the_projects_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("CP_HOME", str(tmp_path / "home"))
+    with pytest.raises(SystemExit):
+        L.render(["--project", "demo", "--repo", "o/n", "--repo-dir", str(tmp_path), "--token-file", str(tmp_path / "t"), *rel(tmp_path),
+                  "--drive", str(tmp_path)])

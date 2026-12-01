@@ -3,6 +3,12 @@
 
     python3 tools/project_backup.py --drive DIR [--project NAME] [--projects-file FILE] [--data-dir DIR] [--cache-dir DIR]
                                     [--transcripts DIR ...]
+    python3 tools/project_backup.py --drive DIR --queue-settings FILE [--transcripts-dir DIR] [--projects-file FILE] ...
+
+With --queue-settings (the daily job `backup`, dispatcher.launchd) every project the queue's settings list (`projects`, the live list of the
+projects the queue serves; the registry is not filled yet) is backed up in turn, each as below, with the transcript folders that belong to
+it in --transcripts-dir (the folder rule of the token inputs, tools/token_inputs_refresh.py). A listed project missing from the projects file
+is backed up under its short name (its data folder and cache files).
 
 1. Mirrors the coding tool's session transcripts (each --transcripts folder) into <data dir>/<project>/transcripts/<folder name>/: new and
    grown files are copied, nothing is ever deleted, so a transcript the tool removes stays in the mirror.
@@ -10,10 +16,10 @@
    phases file, the module map and the projects file) into one archive. Nothing that lies inside the project's clone is packed (the code is in
    the repository), and a file whose name marks a secret (token, credential, environment file, key) is refused.
 3. Writes DRIVE/project_cockpits/<project>/<project>-YYYY-MM-DD.tar.gz create-only (a taken name gets -2, -3, ...): nothing in Drive is ever
-   edited or deleted; the newest 30 are kept by the Apps Script tools/drive_retention.gs that the owner installs in Drive.
+   edited or deleted; archives over 10 days old go to the bin by the Apps Script tools/drive_retention.gs the owner installs in Drive.
 4. Writes the status record <data dir>/<project>/backup-status.json after every run (time, ok, archive, size, files, reason, last_ok).
 
-Exit code: 0 backup written, 1 the backup failed (see the status record), 2 unusable arguments (no status written).
+Exit code: 0 every backup written, 1 a backup failed (see its status record), 2 unusable arguments (no status written).
 """
 import argparse
 import datetime as dt
@@ -197,10 +203,36 @@ def run(p, all_projects, drive, data_dir, cache_dir, projects_file, transcripts,
     return rec
 
 
+def listed_projects(settings, projects):
+    """The projects the queue's settings list -> their project records: the projects file's entry (same repository, else same name), else
+    {name: short, repo}. ValueError when the settings list no project."""
+    listed = settings.get("projects") if isinstance(settings, dict) else None
+    if not isinstance(listed, list) or not listed or not all(isinstance(x, dict) and x.get("short") and x.get("repo") for x in listed):
+        raise ValueError("the queue's settings list no projects (key projects: [{short, repo, repo_dir}])")
+    out = []
+    for x in listed:
+        p = (next((q for q in projects if q["repo"].lower() == x["repo"].lower()), None)
+             or next((q for q in projects if q["name"] == x["short"]), None))
+        p = p or dict(name=x["short"], repo=x["repo"])
+        if all(q["name"] != p["name"] for q in out):
+            out.append(p)
+    return out
+
+
+def transcript_folders(todo, data_dir, transcripts_dir):
+    """{project name: [its transcript folders in transcripts_dir]} by the folder rule of the token inputs (tools/token_inputs_refresh.py)."""
+    import token_inputs_refresh as T
+    tdir = pathlib.Path(transcripts_dir).expanduser()
+    labels = [x.name for x in tdir.iterdir() if x.is_dir()] if tdir.is_dir() else []
+    return {s["name"]: [d for _, d in s["sources"]] for s in T.plan(todo, data_dir, labels, tdir, None)}
+
+
 def main(argv=None, now=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--drive", required=True, help="the folder the Drive desktop app syncs (its 'My Drive'); project_cockpits/ is made in it")
     ap.add_argument("--project", help="project name (default: the default of the projects file)")
+    ap.add_argument("--queue-settings", metavar="FILE", help="back up every project this dispatcher-settings.json lists (instead of --project)")
+    ap.add_argument("--transcripts-dir", metavar="DIR", help="with --queue-settings: the coding tool's transcript folders; each project's own are mirrored")
     ap.add_argument("--projects-file", default="~/.config/project-cockpit/projects.json", help="the Cockpit's --projects file (default: %(default)s)")
     ap.add_argument("--data-dir", default=str(C.DATA_DIR), help="the Cockpit's data folder (default: %(default)s)")
     ap.add_argument("--cache-dir", help="the Cockpit's --cache-dir (default: <data dir>/cache)")
@@ -210,17 +242,29 @@ def main(argv=None, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     pf = pathlib.Path(a.projects_file).expanduser()
     try:
+        if a.queue_settings and (a.project or a.transcripts):
+            raise ValueError("--queue-settings backs up every listed project: no --project or --transcripts with it (use --transcripts-dir)")
+        if a.transcripts_dir and not a.queue_settings:
+            raise ValueError("--transcripts-dir goes with --queue-settings (one project: --transcripts)")
         projects, default = C.projects_from_file(json.loads(pf.read_text()))
-        p = next((x for x in projects if x["name"] == (a.project or default)), None)
-        if p is None:
-            raise ValueError(f"unknown project {a.project!r}; configured: {', '.join(x['name'] for x in projects)}")
+        if a.queue_settings:
+            todo = listed_projects(json.loads(pathlib.Path(a.queue_settings).expanduser().read_text()), projects)
+        else:
+            p = next((x for x in projects if x["name"] == (a.project or default)), None)
+            if p is None:
+                raise ValueError(f"unknown project {a.project!r}; configured: {', '.join(x['name'] for x in projects)}")
+            todo = [p]
     except (OSError, ValueError) as ex:
         log.error("%s", ex)
         return 2
     data_dir = pathlib.Path(a.data_dir).expanduser()
     cache_dir = pathlib.Path(a.cache_dir).expanduser() if a.cache_dir else data_dir / "cache"
-    rec = run(p, projects, pathlib.Path(a.drive).expanduser(), data_dir, cache_dir, pf, a.transcripts, now)
-    return 0 if rec["ok"] else 1
+    sources = transcript_folders(todo, data_dir, a.transcripts_dir) if a.transcripts_dir else {p["name"]: a.transcripts for p in todo}
+    drive = pathlib.Path(a.drive).expanduser()
+    failed = [p["name"] for p in todo if not run(p, projects, drive, data_dir, cache_dir, pf, sources[p["name"]], now)["ok"]]
+    if len(todo) > 1:
+        log.info("%d of %d backups written%s", len(todo) - len(failed), len(todo), f"; failed: {', '.join(failed)}" if failed else "")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
