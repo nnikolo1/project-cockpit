@@ -148,7 +148,7 @@
      "personal_data": false,
      "written_by": "taskqueue/dispatcher (quota)",
      "volume": true,
-     "note": "the vendor's quota percentages over time, one JSON line per change (every 30 seconds at most); append-only, kept, backed up; percentages and reset times only"
+     "note": "the vendor's quota percentages over time, one JSON line per change (every 3 minutes at most); append-only, kept, backed up; percentages and reset times only"
     },
     {
      "path": "~/.local/share/project-cockpit/<project>/transcript-usage.jsonl",
@@ -191,7 +191,7 @@
      "kind": "file",
      "personal_data": false,
      "written_by": "launchd (the quota collector's standard output and error)",
-     "note": "the quota collector's log, one reading every 30 seconds (path set in dispatcher/launchd.py)"
+     "note": "the quota collector's log, one reading every 3 minutes (path set in dispatcher/launchd.py)"
     },
     {
      "path": "~/.local/share/project-cockpit/<project>/launchd",

@@ -42,7 +42,7 @@ def test_dispatcher_image_optional():
 def test_quota_plist():
     d = _roundtrip(L.quota_plist("demo", data_dir="/data", cockpit_dir="/cp"))
     assert d["Label"] == "com.project-cockpit.quota.demo"
-    assert d["StartInterval"] == 30
+    assert d["StartInterval"] == 180
     a = d["ProgramArguments"]
     assert a[:3] == ["python3", "-m", "dispatcher.quota"]
     assert a[a.index("--history") + 1] == "/data/demo/quota-history.jsonl"
