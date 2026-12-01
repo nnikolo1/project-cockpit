@@ -305,6 +305,22 @@
    "target": "ckp project show",
    "basis": "already on the new structure"
   },
+  "command:ckp settings check": {
+   "target": "ckp settings check",
+   "basis": "already on the new structure"
+  },
+  "command:ckp settings get": {
+   "target": "ckp settings get",
+   "basis": "already on the new structure"
+  },
+  "command:ckp settings set": {
+   "target": "ckp settings set",
+   "basis": "already on the new structure"
+  },
+  "command:ckp settings show": {
+   "target": "ckp settings show",
+   "basis": "already on the new structure"
+  },
   "command:ckp task comment": {
    "target": "ckp task comment",
    "basis": "already on the new structure"

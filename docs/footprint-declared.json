@@ -375,6 +375,36 @@
     "retention": "the two JSON files are rewritten in place; the watch log grows until the owner deletes it"
    }
   },
+  "settings": {
+   "files": [
+    {
+     "path": "~/.config/project-cockpit/settings.json",
+     "kind": "file",
+     "personal_data": false,
+     "written_by": "settings (ckp settings set)",
+     "note": "the global settings file of ADR 0024: overrides only, with a version key; mode 0600; under <CP_HOME>/config when CP_HOME is set (PC-166)"
+    },
+    {
+     "path": "~/.config/project-cockpit/projects",
+     "kind": "dir",
+     "personal_data": false,
+     "written_by": "settings (ckp settings set)",
+     "note": "one settings file per project, <project id>.json, mode 0600 (PC-166)"
+    },
+    {
+     "path": "~/.config/project-cockpit/environments",
+     "kind": "dir",
+     "personal_data": false,
+     "written_by": "settings (ckp settings set)",
+     "note": "one settings file per environment, <environment>.json, mode 0600 (PC-166)"
+    }
+   ],
+   "logging": [],
+   "policy": {
+    "backup": "not backed up yet: no live file is written before the migration step of ADR 0024, which decides it",
+    "retention": "rewritten in place; every change is in the action log with its before and after values"
+   }
+  },
   "devops/policy": {
    "files": [],
    "logging": [],

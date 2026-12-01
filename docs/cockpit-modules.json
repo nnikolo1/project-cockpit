@@ -7,6 +7,7 @@
   {"id": "internal", "name": "Internal", "desc": "what keeps the project and its assistants running, as opposed to the product (template default for every project); itself it holds tools/shots.py, the screenshot tool"},
   {"id": "taskqueue", "name": "Task Queue", "desc": "the Dispatcher and the Workers that work the task queue, with their specification (docs/specs/dispatcher-and-workers.md) and the documents that name it"},
   {"id": "devops", "name": "DevOps", "desc": "what installs, runs, protects and delivers the Cockpit and its projects: the kit/ issue forms and helpers for a consuming repository, repository configuration (.gitignore), the deployment document, service management, delivery to projects and the hosting-service kit; the parts below are its sub-modules"},
+  {"id": "settings", "name": "Settings", "desc": "the settings module (ADR 0024): every setting defined once as data, one JSON file per scope (global, project, environment), the service show, get, set and check, and `ckp settings`; the old per-group validation (ckp/core/settings.py, ckp/api/settings.py) stays until its consumers switch"},
   {"id": "taskqueue/dispatcher", "name": "Dispatcher", "desc": "the host-side procedure that assigns released tasks to Workers and collects their results: firing logic, task source, container runtime and agent adapter, host probes, the proxy, the quota collector, the processing log and the LaunchAgent renderer"},
   {"id": "taskqueue/worker", "name": "Worker", "desc": "what runs inside the Workers' container: the image (Containerfile), its Stop hook and note skill, and the relay to the host proxy"},
   {"id": "taskqueue/e2e", "name": "E2E test", "desc": "end-to-end tests of the task queue: the failure-path test driver (tools/e2e_failure_paths.py) and the stub of the model with its derived image (tools/e2e/), with their tests"},
@@ -232,6 +233,8 @@
   {"path": "ckp/api/", "module": "githubclient", "basis": "refactoring slice 3: the API layer, one module per group of what the viewer offers (state, queue, code, usage, settings, health, pages, actions) plus the shared context, gh gateway, cache and fetch services; moved out of cockpit.py (docs/contracts/ckp-architecture.md)"},
   {"path": "ckp/server/", "module": "githubclient", "basis": "refactoring slice 3: the HTTP plumbing of the viewer (handler, routing table, startup and warm-up); moved out of cockpit.py (docs/contracts/ckp-architecture.md)"},
   {"path": "tools/ckp_split/split_cockpit.py", "module": "githubclient", "basis": "refactoring slice 3: the one-shot tool that split cockpit.py into ckp/api and ckp/server modules, kept for the record"},
-  {"path": "tests/tools/test_ckp_split_cockpit.py", "module": "githubclient", "basis": "test of tools/ckp_split/split_cockpit.py"}
+  {"path": "tests/tools/test_ckp_split_cockpit.py", "module": "githubclient", "basis": "test of tools/ckp_split/split_cockpit.py"},
+  {"path": "ckp/settings/", "module": "settings", "basis": "ADR 0024, step 1 (PC-166): the settings package, a new top-level module"},
+  {"path": "tests/ckp/settings/", "module": "settings", "basis": "tests of ckp/settings and of `ckp settings` (PC-166)"}
  ]
 }
