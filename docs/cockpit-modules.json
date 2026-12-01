@@ -179,6 +179,7 @@
   {"path": "tests/test_rules.py", "module": "githubclient", "basis": "tests the rule-change functions of logic.py"},
   {"path": "tests/fixtures/cardmeta/", "module": "githubclient", "basis": "synthetic inputs of tests/test_cardmeta.py"},
   {"path": "CLAUDE.md", "module": "internal/agents", "basis": "decided 2026-11-20 with the Internal restructure (issue 28): standing instructions for assistants are exactly what Internal/Agent policies holds; it was ambiguous only while no such module existed"},
+  {"path": "tools/prune_stale.py", "module": "devops/deployment", "basis": "moves stale files and folders of the data folders and the job folder into a dated trash folder, a dry run unless applied (owner, 2026-12-01); its test tests/tools/test_prune_stale.py follows it"},
   {"path": "tools/project_backup.py", "module": "devops/backup", "basis": "PC-62: the daily backup job of a project's Cockpit data (operations, not the Cockpit app); its test tests/tools/test_project_backup.py follows it"},
   {"path": "tools/drive_retention.gs", "module": "devops/backup", "basis": "PC-62: the Apps Script that moves backups older than 10 days to the Drive bin (newest 3 kept), installed by the owner"},
   {"path": "tests/tools/test_drive_retention.py", "module": "devops/backup", "basis": "tests of tools/drive_retention.gs: its pure selection function through node, without Drive"},
