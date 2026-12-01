@@ -85,6 +85,8 @@
   {"path": "tests/ckp/core/test_core_monitor.py", "module": "devops/monitoring", "basis": "tests of ckp/core/monitor.py and ckp/adapters/notify.py (PC-142)"},
   {"path": "ckp/core/environments.py", "module": "devops/deployment", "basis": "PC-142: the Environments view's records and the start of `ckp deploy` from the page"},
   {"path": "tests/ckp/core/test_core_environments.py", "module": "devops/deployment", "basis": "tests of ckp/core/environments.py and the `ckp env show`, `heartbeat` and `watch` commands (PC-142)"},
+  {"path": "ckp/adapters/browser.py", "module": "devops/deployment", "basis": "PC-161: the opener of the default browser for `ckp open` (the one place that knows the host's command)"},
+  {"path": "tests/ckp/test_cli_open.py", "module": "devops/deployment", "basis": "tests of `ckp open` and ckp/adapters/browser.py (PC-161)"},
   {"path": "tests/test_environments_view.py", "module": "devops/deployment", "basis": "tests the Environments view's endpoint and the deploy action of the server (PC-142)"},
   {"path": "tests/ckp/ops/test_ops_release_asset.py", "module": "githubclient", "basis": "tests the release asset of the deploy command: publish, download, --from-release (PC-142)"},
   {"path": "ckp/core/synopsis.py", "module": "taskqueue/dispatcher", "basis": "the session synopsis the Dispatcher copies into a Worker's inbox, marked stale when old (PC-70)"},
