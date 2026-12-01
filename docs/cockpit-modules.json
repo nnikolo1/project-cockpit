@@ -62,6 +62,8 @@
   {"path": "ckp/store/taskdb.py", "module": "taskqueue", "basis": "the workflow-state database: open, migrate by PRAGMA user_version, refuse a newer schema (PC-162, ADR 0023)"},
   {"path": "ckp/store/migrations/", "module": "taskqueue", "basis": "the numbered schema migrations of the workflow-state database (PC-162, ADR 0023)"},
   {"path": "tests/ckp/store/test_taskdb.py", "module": "taskqueue", "basis": "tests of ckp/store/taskdb.py and its migrations (PC-162)"},
+  {"path": "ckp/core/workflow.py", "module": "taskqueue", "basis": "the gate: the single writer over the workflow-state database (PC-165, ADR 0023)"},
+  {"path": "tests/ckp/core/test_core_workflow.py", "module": "taskqueue", "basis": "tests of ckp/core/workflow.py, the gate (PC-165)"},
   {"path": "tools/token_inputs_refresh.py", "module": "taskqueue/dispatcher", "basis": "the scheduled refresh of the transcript usage and statistics cache per project (PC-156), next to the collectors it runs"},
   {"path": "tests/tools/test_token_inputs_refresh.py", "module": "taskqueue/dispatcher", "basis": "tests of tools/token_inputs_refresh.py"},
   {"path": "ckp/core/projects.py", "module": "githubclient", "basis": "add, list, show and remove a project (PC-140 slice 2)"},
