@@ -210,7 +210,8 @@ def _settings_parser(sub):
     p.add_argument("--by", required=True, choices=("owner", "interactive"))
     p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction in the feedback log, e.g. F-1262")
     p.add_argument("--action-log", help="the action log the change is written to (default: the existing project log, see ckp/settings/service.py)")
-    ss.add_parser("check", help="read-only: unknown keys, keys in a wrong scope, stray files, bad secret paths, values out of bounds")
+    ss.add_parser("check", help="read-only: unknown keys, keys in a wrong scope, stray files, bad secret paths, values out of bounds, "
+                   "an installed job whose interval differs from its setting")
     for name, p in ss.choices.items():
         if name in ("get", "set"):
             p.add_argument("--scope", choices=("global", "project", "environment"), help="default: the setting's own scope")

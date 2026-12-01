@@ -409,6 +409,11 @@ def _do_act(form, run, state, ctx):
         p = ctx["p"] = ctx["p"] or api_context.proj(form.get("project"))
         if form.get("action") == "settings":  # a local file, not a GitHub operation; same guard, same errors
             return 200, dict(ok=True, msg=api_settings.save_settings(p, form))
+        if form.get("action") == "setting":  # one setting of the settings module, through the function of `ckp settings set` (ADR 0024)
+            r = api_settings.save_setting(p, form)
+            if r["ok"]:
+                return 200, dict(ok=True, msg=f"{r['data']['key']} set to {r['data']['after']}")
+            return (500 if r["data"] else 400), dict(error=r["error"])   # with data: the setting changed, its job was not reloaded
         if form.get("action") == "cardsettings":  # same: a local file, same guard
             return 200, dict(ok=True, msg=api_settings.save_card_settings(p, form))
         if form.get("action") == "compliance":  # starts the project's compliance check; same guard (the UI is the owner's alone)

@@ -1036,6 +1036,14 @@ function vActionLog(){
      +'<td>'+(e.ms==null?'':esc(String(e.ms)))+'</td><td class="mono">'+esc(e.page||'')+'</td><td class="mono">'+esc(e.version||'')+'</td></tr>').join('')
    +'</tbody></table></div></div>';
 }
+/* One setting of the settings module as a form, built from its definition entry (ADR 0024: label, description, unit, the page's bounds);
+   saved through the function of `ckp settings set`. Only the int fields the page offers today; the generic form is a later task. */
+function settingForm(fl,ro){
+  return '<form class="card" data-form="setting" data-key="'+esc(fl.key)+'" style="display:flex;flex-direction:column;gap:12px"><div class="field"><label for="g_'+esc(fl.key)+'">'+esc(fl.label)+(fl.unit?' ('+esc(fl.unit)+')':'')+'</label>'
+   +'<input id="g_'+esc(fl.key)+'" name="value" type="number" step="1"'+(fl.minimum!=null?' min="'+fl.minimum+'"':'')+(fl.maximum!=null?' max="'+fl.maximum+'"':'')+' value="'+esc(fl.value==null?'':String(fl.value))+'"'+(ro?' disabled':'')+'>'
+   +'<span class="muted" style="font-size:12px">'+esc(fl.description)+'.'+(fl.minimum!=null?' At least '+fl.minimum+'.':'')+(fl.maximum!=null?' Most '+fl.maximum+'.':'')+' Default '+esc(String(fl.default))+'.'+(fl.error?' '+esc(fl.error):'')+'</span></div>'
+   +(ro?'':'<div><button class="btn primary">Save</button></div>')+'</form>';
+}
 function vSettings(){
   const sec=UI.setSec,head='<div class="page"><div><h1>Settings</h1></div><div class="filters" role="group" aria-label="Section">'+[['dispatcher','Dispatcher settings'],['cards','Module cards'],['policies','Policies'],['environments','Environments'],['actionlog','Action log']].map(x=>'<button class="f" data-act="setsec" data-v="'+x[0]+'" aria-pressed="'+(sec===x[0])+'">'+x[1]+'</button>').join('')+'</div>';
   if(sec==='policies')return head+vCompliance()+vRules()+'</div>';
@@ -1051,7 +1059,8 @@ function vSettings(){
    +(r[0]==='enabled'?'<input id="s_enabled" name="enabled" type="checkbox"'+(v.enabled?' checked':'')+(ro?' disabled':'')+'>'
      :'<input id="s_'+r[0]+'" name="'+r[0]+'" type="number" step="1" min="'+(mn[r[0]]!==undefined?mn[r[0]]:(r[0]==='retries'?0:1))+'"'+(mx[r[0]]!==undefined?' max="'+mx[r[0]]+'"':'')+' value="'+esc(String(v[r[0]]))+'"'+(ro?' disabled':'')+'>')
    +'<span class="muted" style="font-size:12px">'+r[2]+note(r[0])+'</span></div>').join('')
-   +(ro?'<span class="muted">'+(OFF?'This is an offline copy from a backup':'This Cockpit was started with --read-only')+': the values cannot be changed here.</span>':'<div><button class="btn primary">Save</button></div>')+'</form></div>';
+   +(ro?'<span class="muted">'+(OFF?'This is an offline copy from a backup':'This Cockpit was started with --read-only')+': the values cannot be changed here.</span>':'<div><button class="btn primary">Save</button></div>')+'</form>'
+   +(SET.fields||[]).map(fl=>settingForm(fl,ro)).join('')+'</div>';
 }
 const USEF=[['input_tokens','Input'],['output_tokens','Output'],['cache_creation_input_tokens','Cache write'],['cache_read_input_tokens','Cache read'],['total','Sum']];
 const NOUSE='no usage in the last 90 days';  // the per-day and per-window tables list only periods with usage
@@ -1594,6 +1603,7 @@ document.addEventListener('submit',async function(e){
   else if(kind==='block')fd.get('b')&&post({action:'block',n:t.number,b:num(fd.get('b'))});
   else if(kind==='settings'){const b={action:'settings',enabled:f.elements.enabled.checked};
     SETROWS.slice(1).forEach(r=>{b[r[0]]=fd.get(r[0]);});post(b);}
+  else if(kind==='setting')post({action:'setting',key:f.dataset.key,value:fd.get('value')});
   else if(kind==='cardsettings')post({action:'cardsettings',churn_colour:fd.get('churn_colour'),quality_thresholds:qThRead(fd),quota_plan_start:fd.get('quota_plan_start'),quota_weak_readings:fd.get('quota_weak_readings'),queue_refresh_s:fd.get('queue_refresh_s')});
   else if(kind==='qlog'){const n=+fd.get('n');UI.qlog=Object.assign({},UI.qlog,{project:fd.get('project')||'',task:fd.get('task')||'',worker:fd.get('worker')||'',n:QLOG_LIMITS.includes(n)?n:QLOG_LIMITS[0]});render();}
   else if(kind==='alog'){UI.alog={action:fd.get('action')||'',outcome:fd.get('outcome')||'',task:(fd.get('task')||'').trim()};ALOG=null;render();loadAlog();}

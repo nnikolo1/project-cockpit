@@ -3,8 +3,8 @@ from it. No OS path and no command here: a path setting defaults to "" (unset) a
 
 A record: key, group, type, default, minimum/maximum (what a consumer accepts), ui_minimum/ui_maximum (the page's narrower range, the
 rule of SETTING_MINIMUMS and SETTING_MAXIMUMS of ckp/core/settings.py), choices, pattern (a regular expression a text must match), label,
-description, scope (global, project or environment), override (the narrower scopes that may override a global value; none today) and
-restart (whether a running process must be restarted to pick the change up).
+description, scope (global, project or environment), override (the narrower scopes that may override a global value; none today),
+restart (whether a running process must be restarted to pick the change up) and unit (the unit a form shows next to a number, or None).
 
 Types: bool, int, str, path, secret_path (a path to a secret, mode 0600, outside every git working tree; its content is never read), or a
 flat list of one of these, written "list:<type>". A value is a scalar or a flat list of scalars, never an object. Defaults exist only here.
@@ -14,12 +14,12 @@ SCOPES = ("global", "project", "environment")
 SCALAR_TYPES = ("bool", "int", "str", "path", "secret_path")
 TYPES = SCALAR_TYPES + tuple(f"list:{t}" for t in SCALAR_TYPES)
 FIELDS = ("key", "group", "type", "default", "minimum", "maximum", "ui_minimum", "ui_maximum", "choices", "pattern", "label", "description",
-          "scope", "override", "restart")
+          "scope", "override", "restart", "unit")
 
 
 def _s(key, group, type_, default, label, description, scope="global", restart=False, **more):
     rec = dict(key=key, group=group, type=type_, default=default, minimum=None, maximum=None, ui_minimum=None, ui_maximum=None, choices=None,
-               pattern=None, label=label, description=description, scope=scope, override=(), restart=restart)
+               pattern=None, label=label, description=description, scope=scope, override=(), restart=restart, unit=None)
     rec.update(more)
     return rec
 
@@ -48,8 +48,7 @@ SETTINGS = (
        "no new Worker starts while the container uses more than this percentage of its memory limit", minimum=1, ui_maximum=100),
     # --- the quota collector, the heartbeat of the status-line snapshot (owner, 2026-12-01: every 30 seconds was too often) ---
     _s("quota_interval_minutes", "quota", "int", 3, "quota reading interval",
-       "minutes between two readings of the quota collector; the renderer of its job reads this once the consumers switch (QUOTA_INTERVAL in "
-       "ckp/queue/launchd.py is the stopgap)", minimum=1, ui_maximum=60, restart=True),
+       "minutes between two readings of the quota collector; a change re-renders and reloads its job", minimum=1, ui_maximum=60, restart=True, unit="minutes"),
     # --- the raw logs (owner, 2026-12-01: they rotate monthly and are purged; the distilled facts live in the database) ---
     _s("log_retention_days", "logs", "int", 90, "raw log retention",
        "days a raw log file (the processing log, the usage lines) is kept before it is purged; the files rotate monthly", minimum=7,

@@ -30,7 +30,6 @@ DATA_DIR, QUEUE_ROOT = layout.DATA_DIR, layout.QUEUE_ROOT   # the places are def
 QUEUE = "queue"     # the name of the one job that serves all projects
 SOCKET_LIMIT = 104  # bytes, 4f
 INTERVAL = 120      # seconds, 3c
-QUOTA_INTERVAL = 180  # seconds, the quota collector (owner, 2026-12-01: every 30 seconds was too often)
 PREFIX = "com.project-cockpit"
 PRODUCTION = "production"
 CONTAINER = "cockpit-workers"   # the production container; dispatcher.core's default
@@ -95,14 +94,31 @@ def dispatcher_plist(project, repo, repo_dir, token_file, image=None, data_dir=D
                 StandardOutPath=str(p["dir"] / "dispatcher.log"), StandardErrorPath=str(p["dir"] / "dispatcher.log"))
 
 
-def quota_plist(project, data_dir=DATA_DIR, cockpit_dir=COCKPIT_DIR, python="python3", queue_root=None, env=PRODUCTION):
-    """The quota collector, one reading every 3 minutes into <data dir>/<project>/quota-history.jsonl (with `queue_root`: <root>/quota-history.jsonl)."""
+QUOTA_SETTING = "quota_interval_minutes"   # the global setting the quota collector's interval is rendered from (ADR 0024)
+
+
+def quota_interval(config=None):
+    """The quota job's StartInterval in seconds: the global setting `quota_interval_minutes` (its default lives only in the definition)
+    times 60. ValueError when the settings file cannot be read or holds an invalid value: nothing is rendered from it."""
+    from ckp.settings import service   # late: the settings package's job module imports this one
+    r = service.get(QUOTA_SETTING, "global", config=config)
+    if not r["ok"]:
+        raise ValueError(r["error"])
+    minutes = r["data"]["value"]
+    if p := service.problem(QUOTA_SETTING, minutes):
+        raise ValueError(p)
+    return minutes * 60
+
+
+def quota_plist(project, data_dir=DATA_DIR, cockpit_dir=COCKPIT_DIR, python="python3", queue_root=None, env=PRODUCTION, config=None):
+    """The quota collector, one reading every `quota_interval_minutes` (a setting, default 3) into <data dir>/<project>/quota-history.jsonl
+    (with `queue_root`: <root>/quota-history.jsonl). `config`: the settings folder (default: the settings layout's)."""
     if queue_root is not None:
         p, project = queue_paths(queue_root), QUEUE
     else:
         p = paths(project, data_dir)
     args = [python, "-m", "dispatcher.quota", "--history", p["quota"]]
-    return dict(Label=label("quota", project, env), ProgramArguments=[str(a) for a in args], StartInterval=QUOTA_INTERVAL,
+    return dict(Label=label("quota", project, env), ProgramArguments=[str(a) for a in args], StartInterval=quota_interval(config),
                 WorkingDirectory=str(cockpit_dir), EnvironmentVariables=_env(cockpit_dir, env),
                 StandardOutPath=str(p["dir"] / "quota.log"), StandardErrorPath=str(p["dir"] / "quota.log"))
 
@@ -215,7 +231,11 @@ def render(argv=None):
     token = absolute(a.token_file)
     kw.update(cockpit_dir=cockpit_dir, env=a.env)
     out.mkdir(parents=True, exist_ok=True)
-    jobs = [quota_plist(a.project, python=a.python, **kw), dispatcher_plist(a.project, a.repo, repo_dir, token, a.image, python=a.python, **kw)]
+    try:
+        quota = quota_plist(a.project, python=a.python, **kw)
+    except ValueError as e:   # the settings file cannot be read or holds an invalid interval
+        sys.exit(f"the quota job is rendered from the setting {QUOTA_SETTING}: {e}")
+    jobs = [quota, dispatcher_plist(a.project, a.repo, repo_dir, token, a.image, python=a.python, **kw)]
     if a.projects_file:
         logs = pathlib.Path(DATA_DIR)
         jobs += [viewer_plist(absolute(a.projects_file), absolute(a.viewer_token_file or logs / "token"), logs / "cockpit.log", cockpit_dir, a.python,
