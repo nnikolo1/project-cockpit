@@ -22,7 +22,7 @@ A proposal for the owner's review (owner, 2026-12-01: the persistence schema, wi
 | Workflow database | tasks, their state history, dependencies, analyses (ERM v8); the jobs, one row per Worker run with its outcome and token counts (migration 0002, append-only) | SQLite | the gate (Owner, Interactive Agent, Dispatcher) | `<data>/workflow.db` (to be settled) | `user_version` | yes, by SQLite's backup call (to be built) | no |
 | Processing log | what the Dispatcher saw and did: starts, ends, refusals, run summaries, heartbeats | JSON lines | the Dispatcher | `<data>/task-queue/processing/processing.jsonl` | line type names | yes | no |
 | Dispatcher state | the Workers a firing leaves running, capacity readings | JSON | the Dispatcher | `<data>/task-queue/dispatcher-state.json` | none yet | yes | yes |
-| Usage records | one record per model request: time, Worker slot, four token counts, the vendor's quota headers (task, attempt, model: PC-168) | JSON lines | the host proxy | `<data>/task-queue/proxy-usage.jsonl` | none yet | yes | no |
+| Usage records | one record per model request: time, Worker slot, four token counts, the vendor's quota headers; `job` (`<task>/<attempt>`, null when not known), `model` (null if absent), `v` (PC-170) | JSON lines | the host proxy | `<data>/task-queue/proxy-usage.jsonl` | `v`: 1; a line without it is version 0 | yes | no |
 | Quota readings | the vendor's 5-hour and 7-day readings over time | JSON lines | the quota collector | `<data>/task-queue/quota-history.jsonl` | none yet | yes | no |
 | Interactive token inputs | usage derived from the assistant's transcripts and statistics cache | JSON lines | the token-input refresh | `<data>/<project>/transcript-usage.jsonl`, `stats-cache-usage.jsonl` (to move) | none yet | yes | yes, from the transcripts |
 | Worker areas | per task `inbox/` (bundle, task text, synopsis) and `outbox/` (started, good-bye note, result bundle) | files | inbox: the Dispatcher; outbox: the Worker | `<data>/task-queue/area/<project>/<task>/` | none | the good-bye notes only | partly |
@@ -60,6 +60,5 @@ The host proxy is itself a source: it sees every request a Worker makes (owner, 
 
 - The backup job reads `<data>/<project>/`, the old per-project folders, where the usage and quota copies are stale; the live files are in `<data>/task-queue/`. It must read the queue-owned files from the queue's data root.
 - Several facts have more than one place: the project list (the queue settings, the registry file, an old projects file, the new `project` table), two copies of the action log, stale per-project copies from the 26 November move of the queue data.
-- A usage record carries no task, attempt or model (PC-168).
 - The log of turns, the daily report tool and the status line live in the owner's private files and are not yet part of the repository.
 - No file has a version key yet, except the database (to come with the settings module and the formats' contracts).

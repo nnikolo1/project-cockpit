@@ -54,6 +54,9 @@ class FakeLog:
         self.events.append((tid, state))
         self.workers = getattr(self, "workers", []) + ([(tid, worker)] if worker else [])
 
+    def runs(self, tid):
+        return self.events.count((tid, "launched"))
+
     def failure(self, tid, folder, reason):
         self.failures.append((tid, reason))
 

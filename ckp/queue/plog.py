@@ -50,6 +50,21 @@ class ProcessingLog:
     def event(self, task_id, task_folder, state, reason=None, worker=None):
         self._write(task=task_id, **self._project(task_id), folder=str(task_folder), state=state, **({"reason": reason} if reason else {}), **({"worker": worker} if worker else {}))
 
+    def runs(self, task_id):
+        """PC-170: the number of the task's earlier runs, its `launched` entries; the next run's attempt is this plus one."""
+        n = 0
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    n += isinstance(rec, dict) and rec.get("task") == task_id and rec.get("state") == "launched"
+        except FileNotFoundError:
+            pass
+        return n
+
     def failure(self, task_id, task_folder, reason):
         if reason not in REASONS and not re.fullmatch(r"over \d+ minutes", reason):
             raise ValueError(f"unknown failure reason {reason!r}; expected one of {REASONS}")
