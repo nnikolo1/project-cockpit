@@ -48,7 +48,8 @@ The host proxy is itself a source: it sees every request a Worker makes (owner, 
 |---|---|---|
 | Tokens a Worker used, per request, per task and job | the proxy's usage records | the good-bye note's own count; the quota reading's change |
 | Tokens of an interactive session, per message | the assistant's transcripts (derived into `transcript-usage`) | the vendor's statistics cache, which leaves out the days that have transcripts |
-| The state of the vendor's 5-hour and 7-day windows | the newest reading, whichever source gave it: the proxy's headers of a Worker request, or the status-line snapshot of an interactive session | each other; they describe the same account |
+| The state of the vendor's 5-hour and 7-day windows, as the Workers see it | the proxy's headers on the Workers' requests | the status-line reading; they describe the same account, so a difference is a finding (owner, 2026-12-01) |
+| The same windows, as the interactive sessions see it | the status-line snapshot of the interactive session | the proxy's headers; the page shows both, each with its source and age (owner, 2026-12-01) |
 | That a Worker was refused | the proxy (the upstream status and headers) | the Worker's own output, as a fallback |
 | When a run started and ended and how it ended | the Dispatcher's processing log | the Worker's outbox |
 | A day's totals, per source, per model | derived on read from the above; never stored as a second truth | the reconcile card |
