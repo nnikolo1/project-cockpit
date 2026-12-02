@@ -24,7 +24,7 @@ def dump(conn):
 
 def rec(conn, task_id="PC-1", actor=None, **kw):
     args = dict(worker="worker1", started_at=S, ended_at=E, outcome="unmerged", requests=3, input_tokens=10, output_tokens=20,
-                cache_creation_tokens=30, cache_read_tokens=40)
+                cache_creation_tokens=30, cache_read_tokens=40, model="claude-opus-5-5", model_level="strong", effort_level="xhigh")
     args.update(kw)
     return W.record_job(conn, task_id, actor=actor, **args)
 
@@ -102,7 +102,7 @@ def test_the_fields_are_stored(db):
     j = W.jobs(db, "PC-1")["data"][0]
     assert j == dict(job_id="PC-1/1", task_id="PC-1", attempt=1, worker="worker1", model="claude-opus-5-5", started_at=S,
                      ended_at=E, outcome="refused", requests=3, input_tokens=10, output_tokens=20, cache_creation_tokens=30,
-                     cache_read_tokens=40, detail="the reason")
+                     cache_read_tokens=40, detail="the reason", model_level="strong", effort_level="xhigh")
 
 
 # --- reads
@@ -123,7 +123,8 @@ def test_usage_per_attempt_and_total(db):
     u = W.usage(db, "PC-1")["data"]
     assert [a["job_id"] for a in u["attempts"]] == ["PC-1/1", "PC-1/2"]
     assert u["attempts"][1] == dict(job_id="PC-1/2", attempt=2, requests=1, input_tokens=1, output_tokens=2,
-                                    cache_creation_tokens=3, cache_read_tokens=4, duration_s=10.0)
+                                    cache_creation_tokens=3, cache_read_tokens=4, duration_s=10.0, model="claude-opus-5-5",
+                                    model_level="strong", effort_level="xhigh")
     assert u["total"] == dict(requests=4, input_tokens=11, output_tokens=22, cache_creation_tokens=33, cache_read_tokens=44,
                               duration_s=1810.0)
     assert W.usage(db, "PC-9")["ok"] is False

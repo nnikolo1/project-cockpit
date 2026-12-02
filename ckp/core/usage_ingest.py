@@ -1,5 +1,6 @@
 """`ckp usage ingest` (PC-183, ADR 0025): the Workers' runs and the quota readings distilled from the raw logs, which rotate, into the
-durable `job` and `quota_reading` tables. A dry run (the plan) unless `apply`; the writes go through the gate as the Dispatcher.
+durable `job` and `quota_reading` tables. A dry run (the plan) unless `apply`; the writes go through the gate: the
+readings as the Dispatcher, the jobs as the interactive actor's import of old runs (`imported=True`: no levels, PC-191).
 
 - A run is a `launched` entry of the processing log up to the task's next end entry; its attempt is the order of the task's launches in
   the logs given, oldest first (as the proxy numbers its `job` key, PC-170). The end maps onto the job's outcome (END below); an end that
@@ -22,7 +23,8 @@ from ckp.core import workflow as W
 
 log = logging.getLogger("ckp.usage_ingest")
 
-ACTOR = None   # the Dispatcher
+ACTOR = None   # the Dispatcher, for the quota readings
+JOB_ACTOR = "interactive"   # the jobs are the one-time import of old runs, without their levels (PC-191): imported=True
 KILLED = ("no start", "no activity")   # the reasons of a run the Dispatcher killed (core.manage), with "over N minutes"
 TOKENS = (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"),
           ("cache_creation_input_tokens", "cache_creation_tokens"), ("cache_read_input_tokens", "cache_read_tokens"))
@@ -245,8 +247,8 @@ def _ingest(conn, plog_texts, usage_texts, quota_texts, apply):
     if apply:
         for j in add:
             _check(W.record_job(conn, j["task_id"], j["worker"], j["start"], j["end"], j["outcome"],
-                                *(j[k] for k in W.COUNTS), actor=ACTOR, model=j["model"], detail=j.get("reason") or "",
-                                attempt=j["attempt"]), f"job {j['job_id']}")
+                                *(j[k] for k in W.COUNTS), actor=JOB_ACTOR, model=j["model"], detail=j.get("reason") or "",
+                                attempt=j["attempt"], imported=True), f"job {j['job_id']}")
         for q in readings:
             _check(W.record_quota(conn, ACTOR, q["at"], q["source"], q["window"], q["percent"], q["resets_at"]),
                    f"{q['source']} reading {q['window']} at {q['at']}")
