@@ -259,3 +259,25 @@ def test_task_show_has_the_request_and_for_a_finished_task_what_ran(tmp_path, db
                                                                 "outcome": "unmerged"}
     finally:
         conn.close()
+
+
+def test_the_attempt_continues_after_the_jobs_the_database_already_holds(tmp_path):
+    """A task imported with earlier runs: the log counts it under its old name, the next job still takes the number after the database's."""
+    from ckp.core import workflow as W
+    from ckp.queue import core as C
+    from ckp.store import taskdb
+    db = tmp_path / "w.db"
+    conn = taskdb.open_db(db)
+    W.add_project(conn, "PC", "cp", "own/cockpit", "owner")
+    tid = W.file_task(conn, "PC", "t", "d", "feature", 2, "owner")["data"]["task_id"]
+    for n in (1, 2):
+        assert W.record_job(conn, tid, "w1", "2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z", "failed", 1, 1, 1, 0, 0, actor=None,
+                            model="m", effort_level="high", attempt=n)["ok"]
+    conn.close()
+    d = C.Dispatcher.__new__(C.Dispatcher)
+    d.db = str(db)
+    task = type("T", (), {"id": tid, "store": "database"})()
+    assert d._recorded_jobs(task) == 2
+    assert d._recorded_jobs(type("T", (), {"id": tid, "store": "github"})()) == 0
+    d.db = None
+    assert d._recorded_jobs(task) == 0

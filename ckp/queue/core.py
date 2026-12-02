@@ -234,6 +234,25 @@ class Dispatcher:
         """The project argument of the runtime calls for a Worker's task: only when the queue serves several projects."""
         return {"project": w["project"]} if w.get("project") else {}
 
+    def _recorded_jobs(self, task):
+        """The number of jobs the database already holds for a database task (the imported runs of the legacy logs included); 0 for any
+        other task or when the database cannot be read. Found at the cut-over, 2026-12-03: the log counts a task under its old name, so
+        every run restarted at attempt 1 and `JC-234/1` already existed."""
+        if getattr(task, "store", "github") != "database" or not self.db:
+            return 0
+        try:
+            from ckp.core import workflow as W
+            from ckp.store import taskdb
+            conn = taskdb.open_db(self.db)
+            try:
+                got = W.jobs(conn, task.id)
+            finally:
+                conn.close()
+            return len(got["data"]) if got["ok"] else 0
+        except Exception:   # noqa: BLE001 - never stop a start for this: the log's count stands
+            log.exception("the jobs of %s could not be counted in the database", getattr(task, "id", "?"))
+            return 0
+
     # -- what ran (PC-208) --
     def _ran(self, w):
         """The run's usage (levels.run_usage) with `model` the model that ran: the one the proxy saw most in the responses, else the
@@ -474,7 +493,7 @@ class Dispatcher:
                 raise Skip(f"egress check failed for {user}")
             folder = self.runtime.prepare_task(task.id, repo_dir, f"# {task.title}\n\n{task.text}\n", **kw)
             # PC-170: the job id of this run, saved before the launch so that the proxy finds it on the Worker's first request
-            job = f"{task.id}/{self.plog.runs(task.id) + 1}"
+            job = f"{task.id}/{max(self.plog.runs(task.id), self._recorded_jobs(task)) + 1}"   # the log knows a task by its old name: the database's jobs count too
             st.setdefault("jobs", {})[user] = job
             ttype = getattr(task, "type", None)   # PC-187: the proxy's relay reads it (`types`) to apply the fetch policy
             st.setdefault("types", {}).pop(user, None)
