@@ -337,6 +337,10 @@
    "target": "ckp task release",
    "basis": "already on the new structure"
   },
+  "command:ckp queue proxy restart": {
+   "target": "ckp queue proxy restart",
+   "basis": "already on the new structure (PC-174)"
+  },
   "command:ckp task cancel": {
    "target": "ckp task cancel",
    "basis": "already on the new structure"
