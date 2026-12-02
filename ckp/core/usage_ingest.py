@@ -1,13 +1,17 @@
 """`ckp usage ingest` (PC-183, ADR 0025): the Workers' runs and the quota readings distilled from the raw logs, which rotate, into the
 durable `job` and `quota_reading` tables. A dry run (the plan) unless `apply`; the writes go through the gate: the
-readings as the Dispatcher, the jobs as the interactive actor's import of old runs (`imported=True`: no levels, PC-191).
+readings as the Dispatcher, the jobs as the interactive actor.
+
+- The model and the effort of a job are those the Dispatcher's start and end entries carry (`model`, `effort_level`; the launch's
+  value first; PC-203). A run whose entries carry neither predates them: it is written as an import of an old run (`imported=True`,
+  both null, PC-191); a run that carries only one is written the same way, with the one it carries. The plan counts each kind.
 
 - A run is a `launched` entry of the processing log up to the task's next end entry; its attempt is the order of the task's launches in
   the logs given, oldest first (as the proxy numbers its `job` key, PC-170). The end maps onto the job's outcome (END below); an end that
   fits none, a run launched again before an end, a run still open and a launch without its slot are listed and not written.
 - A usage line with a `job` key counts for that job; a line without one counts for the run of its slot whose window holds its time.
-  `requests` counts the answered lines (a refused line has no tokens). The model is the one most of the job's lines name, else null.
-  A model id not yet in the table `model` is registered by the gate as the job is written (PC-195); the plan lists it.
+  `requests` counts the answered lines (a refused line has no tokens). A model name not yet in the table `model` is registered by
+  the gate as the job is written (PC-195); the plan lists it.
 - A run with no usage line is written with zero counts only when the usage logs cover its window; otherwise it is listed as not covered.
 - Readings: `statusline` from the quota history, one per window of a line; `proxy` from the rate-limit headers of the usage lines, a row
   only when a window's percent (`round(100 * utilization)`, the persistence contract's units note) or reset changes.
@@ -25,7 +29,8 @@ from ckp.core import workflow as W
 log = logging.getLogger("ckp.usage_ingest")
 
 ACTOR = None   # the Dispatcher, for the quota readings
-JOB_ACTOR = "interactive"   # the jobs are the one-time import of old runs, without their levels (PC-191): imported=True
+JOB_ACTOR = "interactive"   # the writer of the jobs; a run without both levels is an import of an old run (PC-191): imported=True
+LEVELS = ("model", "effort_level")   # what the Dispatcher's start and end entries carry of a run (PC-203)
 KILLED = ("no start", "no activity")   # the reasons of a run the Dispatcher killed (core.manage), with "over N minutes"
 TOKENS = (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"),
           ("cache_creation_input_tokens", "cache_creation_tokens"), ("cache_read_input_tokens", "cache_read_tokens"))
@@ -93,12 +98,13 @@ def runs(plog):
                 listed.append(dict(open_.pop(task), why="launched again before an end"))
             count[task] += 1
             open_[task] = {"task_id": task, "attempt": count[task], "job_id": f"{task}/{count[task]}", "worker": rec.get("worker"),
-                           "start": t}
+                           "start": t, **{k: _level(rec.get(k)) for k in LEVELS}}
             continue
         run = open_.pop(task, None)
         if run is None:
             continue   # an end whose launch is not in the logs given (rotated away), or a note about no run
-        run.update(end=t, event=state, reason=rec.get("reason"), outcome=outcome(state, rec.get("reason")))
+        run.update(end=t, event=state, reason=rec.get("reason"), outcome=outcome(state, rec.get("reason")),
+                   **{k: run[k] or _level(rec.get(k)) for k in LEVELS})
         if run["outcome"] is None:
             listed.append(dict(run, why=f"unknown end {state!r}"))
         elif not isinstance(run["worker"], str) or not run["worker"]:
@@ -109,12 +115,20 @@ def runs(plog):
     return ended, listed
 
 
+def _level(v):
+    """A model or an effort as a log entry carries it, or None."""
+    return v.strip() if isinstance(v, str) and v.strip() else None
+
+
+def _imported(job):
+    """A run that lacks its model or its effort is written as an import of an old run: only then does the gate allow a null."""
+    return job["model"] is None or job["effort_level"] is None
+
+
 def _sums(lines):
     c = {"requests": sum(1 for r in lines if not r.get("refused"))}
     for src, dst in TOKENS:
         c[dst] = sum(v for r in lines if isinstance(v := r.get(src), int) and not isinstance(v, bool) and v > 0)
-    models = collections.Counter(r["model"] for r in lines if isinstance(r.get("model"), str) and r["model"])
-    c["model"] = models.most_common(1)[0][0] if models else None
     return c
 
 
@@ -234,9 +248,12 @@ def _ingest(conn, plog_texts, usage_texts, quota_texts, apply):
         "applied": bool(apply),
         "runs_found": len(ended) + len(listed),
         "jobs_to_add": [{"job_id": j["job_id"], "worker": j["worker"], "outcome": j["outcome"], "model": j["model"],
-                         **{k: j[k] for k in W.COUNTS}} for j in add],
+                         "effort_level": j["effort_level"], "imported": _imported(j), **{k: j[k] for k in W.COUNTS}} for j in add],
+        "jobs_with_levels": sum(not _imported(j) for j in add),
+        "jobs_without_levels": sum(j["model"] is None and j["effort_level"] is None for j in add),
+        "jobs_with_one_level": sum(_imported(j) and (j["model"] or j["effort_level"]) is not None for j in add),
         "jobs_present": present,
-        "models_to_register": sorted({j["model"] for j in add if j["model"]} - {m["id"] for m in _check(W.models(conn), "models")}),
+        "models_to_register": sorted({j["model"] for j in add if j["model"]} - {m["name"] for m in _check(W.models(conn), "models")}),
         "orphans": orphans,
         "runs_without_usage": no_usage,
         "runs_not_covered_by_usage": uncovered,
@@ -249,8 +266,8 @@ def _ingest(conn, plog_texts, usage_texts, quota_texts, apply):
     if apply:
         for j in add:
             _check(W.record_job(conn, j["task_id"], j["worker"], j["start"], j["end"], j["outcome"],
-                                *(j[k] for k in W.COUNTS), actor=JOB_ACTOR, model=j["model"], detail=j.get("reason") or "",
-                                attempt=j["attempt"], imported=True), f"job {j['job_id']}")
+                                *(j[k] for k in W.COUNTS), actor=JOB_ACTOR, model=j["model"], effort_level=j["effort_level"],
+                                detail=j.get("reason") or "", attempt=j["attempt"], imported=_imported(j)), f"job {j['job_id']}")
         for q in readings:
             _check(W.record_quota(conn, ACTOR, q["at"], q["source"], q["window"], q["percent"], q["resets_at"]),
                    f"{q['source']} reading {q['window']} at {q['at']}")

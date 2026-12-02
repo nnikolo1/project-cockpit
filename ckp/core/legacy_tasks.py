@@ -1,6 +1,8 @@
 """The existing tasks of a project (its issues, questions included; the open ones by default, any state for the legacy export) as plain
 records, for the one-time import into the workflow store (ADR 0023; PC-163, PC-201). Read-only: no write anywhere. Every hosting-service call goes through the injected `run`, as in ckp/core/tasks.py.
-Comments are not part of a record (no comments table; the old issues stay on the hosting service as a read-only record)."""
+Comments are not part of a record (no comments table; the old issues stay on the hosting service as a read-only record).
+A record describes the legacy task as it is, its `must`/`nice` label (`class`) and its `related` links included (the hosting service's
+reader names none); the import does not carry them (PC-203) and counts them."""
 import logging
 
 import logic as L
@@ -27,7 +29,7 @@ def _record(issue, task, events):
         number=issue["number"], title=issue["title"], description=issue.get("body") or "", state=issue.get("state"), stage=task["stage"],
         type=_after(labels, "type:"), **{"class": "must" if "must" in labels else "nice" if "nice" in labels else None},
         module=_after(labels, "module:"), priority=task["prio"], deadline=task["deadline"], parent=issue.get("parent"),
-        blocked_by=list(issue.get("blocked_by") or []), author=_after(labels, "author:"), created_at=issue["created_at"],
+        blocked_by=list(issue.get("blocked_by") or []), related=list(issue.get("related") or []), author=_after(labels, "author:"), created_at=issue["created_at"],
         closed_at=issue.get("closed_at"), state_reason=issue.get("state_reason"),
         events=[dict(at=e["t"], name=e["name"]) for e in sorted(events, key=lambda e: e["t"])])
 

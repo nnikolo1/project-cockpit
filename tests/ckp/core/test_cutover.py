@@ -215,9 +215,9 @@ def test_go_no_go_refuses_an_old_schema(ad, db):
     taskdb.open_db(db).close()
     f = planned(ad, db)
     with sqlite3.connect(db) as c:
-        c.execute("PRAGMA user_version = 1")
+        c.execute(f"PRAGMA user_version = {taskdb.VERSION - 1}")   # older than the code's
     r = C.apply(ad, f, apply=True)
-    assert "schema version 1" in r["error"] and ad.enabled is True
+    assert f"schema version {taskdb.VERSION - 1}" in r["error"] and ad.enabled is True
 
 
 def test_a_drain_timeout_aborts_lifts_the_freeze_and_removes_the_database(ad, db):
@@ -250,7 +250,7 @@ def test_an_integrity_failure_aborts(ad, db):
 
     def corrupt(conn, pid):   # a dangling relation, as a damaged file would hold it
         conn.execute("PRAGMA foreign_keys=OFF")
-        conn.execute("INSERT INTO task_dependency (task1_id, task2_id, type) VALUES ('PC-1', 'PC-99', 'related')")
+        conn.execute("INSERT INTO task_dependency (task1_id, task2_id) VALUES ('PC-1', 'PC-99')")
         ids = [t["task_id"] for t in W.list_tasks(conn, pid, "released")["data"]]
         return {"task source": ids}
     ad.probe_hook = corrupt
