@@ -34,6 +34,18 @@ def _usage_one(p, data_dir=None, src=None):
     return core_usage.usage_report(src["proxy"], src["plog"], lambda folder: usage_inputs.goodbye_tokens(src["areas"], folder), src["quota"])
 
 
+def _reports(p):
+    """The project's daily session reports as {day: link} (core_usage.report_links): the file names of its `session_reports` folder in its
+    local clone (`git`); {} without the setting, the clone or the folder. The reports' text is never read."""
+    if not p.get("session_reports") or not p.get("git"):
+        return {}
+    try:
+        names = [f.name for f in (pathlib.Path(p["git"]) / p["session_reports"]).iterdir() if f.is_file()]
+    except OSError:
+        return {}
+    return core_usage.report_links(names, p["repo"], p["session_reports"])
+
+
 def usage_served(p):
     return api_cache.cached(api_context.pk(p, "usage"), lambda: get_usage(p), 15, swr=True)
 
@@ -46,6 +58,7 @@ def get_usage(p, data_dir=None, projects=None, today=None):
     d = (data_dir or api_context.DATA_DIR) / (p.get("name") or p["repo"].split("/")[-1])
     rep["sessions"] = core_usage.transcript_report(src["transcript"], rep["quota"], src["aggregate"])
     rep["heatmap"] = core_usage.heat_days(rep.get("days"), rep["sessions"])
+    rep["reports"] = _reports(p)  # the days of the selected project's session reports, for the heatmap's hover text (PC-79)
     try:  # the plan start and the weak threshold live with the card settings (Settings > Module cards > Quota estimates)
         qs = json.loads(api_context._read_text(d / "cockpit-settings.json") or "{}")
     except ValueError:
@@ -55,7 +68,7 @@ def get_usage(p, data_dir=None, projects=None, today=None):
     srcs = [_inputs(q, data_dir) for q in ps]
     rep["monthly"] = core_usage.monthly_by_project(
         [dict(name=q.get("name") or q["repo"].split("/")[-1], dir=pathlib.Path(q["git"]).name if q.get("git") else q.get("name") or q["repo"].split("/")[-1],
-              sources=q.get("transcript_sources"), start=q.get("start_month"), usage=s["proxy"], plog=s["plog"])
+              sources=q.get("transcript_sources"), start=q.get("start_month"), usage=s["proxy"], plog=s["plog"], reports=_reports(q))
          for q, s in zip(ps, srcs)],
         [s["transcript"] for s in srcs], [s["aggregate"] for s in srcs],
         today or dt.datetime.now(dt.timezone.utc).date())

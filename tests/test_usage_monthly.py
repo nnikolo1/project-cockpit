@@ -70,9 +70,11 @@ def test_interactive_and_unattended_are_separate_and_add_up_to_the_sum():
     assert b["2026-10"]["interactive"] == 4
 
 
-def test_no_data_only_when_no_source_exists():
+def test_no_data_only_when_the_project_has_nothing():
+    # PC-79: "no data" means nothing of any source is the project's, not merely that the shared files are missing
     assert rows(L.monthly_by_project([proj("alpha")], [None], [None], dt.date(2026, 11, 25)))["alpha"]["2026-11"]["state"] == "no_data"
-    assert rows(L.monthly_by_project([proj("alpha")], [""], [None], dt.date(2026, 11, 25)))["alpha"]["2026-11"]["state"] == "data"
+    assert rows(L.monthly_by_project([proj("alpha")], [""], [None], dt.date(2026, 11, 25)))["alpha"]["2026-11"]["state"] == "no_data"
+    assert rows(L.monthly_by_project([proj("alpha")], [tr("2026-08-03T10:00:00Z", "alpha")], [None], dt.date(2026, 11, 25)))["alpha"]["2026-11"]["state"] == "data"
 
 
 def test_the_aggregate_month_is_marked_and_goes_to_the_only_project_started():

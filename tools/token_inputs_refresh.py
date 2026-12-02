@@ -8,7 +8,7 @@ the standing policy on project metadata. The Workers' proxy usage, the quota rea
 
 Per project, into `<data dir>/<name>/`:
   transcript-usage.jsonl   tools/transcript_usage.py over the transcript folders in --transcripts-dir that belong to the project (its
-                           `transcript_sources`, else the folder rule of the Token Usage page, ckp.core.usage.source_project)
+                           `transcript_sources`, else the folder rule of the Token Usage page, ckp.core.usage.source_projects)
   stats-cache-usage.jsonl  tools/stats_cache_usage.py from the project's `stats_cache`, else from --stats-cache when the project already has
                            this file; the days with transcript data of any project are left out
 A project without transcript folders and without a cache gets nothing written. --dry-run prints the plan and writes nothing.
@@ -26,7 +26,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import stats_cache_usage  # noqa: E402
 import transcript_usage  # noqa: E402
 from ckp.api.context import projects_from_file  # noqa: E402
-from ckp.core.usage import source_project  # noqa: E402
+from ckp.core.usage import source_projects  # noqa: E402
 from ckp.store import layout  # noqa: E402
 
 log = logging.getLogger("token_inputs_refresh")
@@ -44,7 +44,7 @@ def plan(projects, data_dir, labels, transcripts_dir, stats_cache):
     out = []
     for p in projects:
         d = pathlib.Path(data_dir) / p["name"]
-        sources = [(lb, str(pathlib.Path(transcripts_dir) / lb)) for lb in sorted(labels) if source_project(lb, rule) == p["name"]]
+        sources = [(lb, str(pathlib.Path(transcripts_dir) / lb)) for lb in sorted(labels) if p["name"] in source_projects(lb, rule)]
         cache = p.get("stats_cache") or (stats_cache if (d / AGGREGATE_FILE).exists() else None)
         out.append(dict(name=p["name"], out=d / TRANSCRIPT_FILE, sources=sources, cache=cache, cache_out=d / AGGREGATE_FILE))
     return out

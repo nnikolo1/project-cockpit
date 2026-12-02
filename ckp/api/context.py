@@ -77,6 +77,11 @@ def projects_from_file(data):
             if not (isinstance(e["transcript_sources"], list) and all(isinstance(x, str) and x for x in e["transcript_sources"])):
                 raise ValueError(f"--projects: project {name!r}: transcript_sources must be a list of folder names")
             p["transcript_sources"] = list(e["transcript_sources"])
+        if e.get("session_reports") is not None:  # optional: the repository folder of the dated session reports; only their names are read (PC-79)
+            sr = e["session_reports"]
+            if not (isinstance(sr, str) and sr.strip("/") and not sr.startswith("/") and ".." not in sr.split("/")):
+                raise ValueError(f"--projects: project {name!r}: session_reports must be a folder inside the repository (got {sr!r})")
+            p["session_reports"] = sr.strip("/")
         try:
             p["code_collect"] = core_modules.collect_command(e.get("code_collect"))  # the snapshot's collector command, run by the daily refresh
             p["compliance"] = core_modules.collect_command(e.get("compliance"), "compliance")  # the compliance check, the same command as the terminal and the daily job

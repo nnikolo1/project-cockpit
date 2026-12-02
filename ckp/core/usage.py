@@ -326,33 +326,63 @@ def _months(today):
     return out
 
 
-def source_project(label, projects):
-    """The project a transcript source (its label, the transcript folder's name) belongs to, or UNASSIGNED. projects: [dict(name, dir,
-    sources)]. An explicit `sources` list wins; otherwise the default folder rule: the label is the project's directory name or the tool's
-    encoded path of it (ends with "-DIR") or of a worktree inside it ("-DIR--..."); the longest matching directory wins."""
-    for p in projects:
-        if label in (p.get("sources") or ()):
-            return p["name"]
+def source_projects(label, projects):
+    """The projects a transcript source (its label, the transcript folder's name) belongs to: every project that lists it in `sources` (a
+    folder listed by two projects is the owner's say-so and counts for both, PC-79); else the default folder rule: the label is the project's
+    directory name or the tool's encoded path of it (ends with "-DIR") or of a worktree inside it ("-DIR--..."), the longest matching
+    directory wins; else [] (attributed to no project). projects: [dict(name, dir, sources)]."""
+    listed = [p["name"] for p in projects if label in (p.get("sources") or ())]
+    if listed:
+        return listed
     hits = [p for p in projects if p.get("dir") and (label == p["dir"] or label.endswith("-" + p["dir"]) or f"-{p['dir']}--" in label
                                                     or label.startswith(p["dir"] + "--"))]
-    return max(hits, key=lambda p: len(p["dir"]))["name"] if hits else UNASSIGNED
+    return [max(hits, key=lambda p: len(p["dir"]))["name"]] if hits else []
+
+
+def source_project(label, projects):
+    """The first project of source_projects(), or UNASSIGNED."""
+    return (source_projects(label, projects) or [UNASSIGNED])[0]
+
+
+REPORT_NAME_DAY = re.compile(r"(\d{4})[.-](\d{2})[.-](\d{2})\.md$")
+
+
+def report_links(names, repo, folder):
+    """The project's daily session reports as day links (PC-79): {YYYY-MM-DD: URL of the file on GitHub} from the file names of its report
+    folder (Markdown files named by their day, e.g. session-report-2026.11.20.md). Only the names are read: the reports carry no token counts."""
+    out = {}
+    for n in sorted(names or ()):
+        m = REPORT_NAME_DAY.search(n)
+        if m and _epoch(f"{m[1]}-{m[2]}-{m[3]}T00:00:00+00:00") is not None:
+            out[f"{m[1]}-{m[2]}-{m[3]}"] = f"https://github.com/{repo}/blob/HEAD/{folder.strip('/')}/{n}"
+    return out
+
+
+MONTHLY_SOURCES = ("proxy", "interactive", "headless", "aggregate")  # the keys of a row's `sources`, in the order the page names them
 
 
 def monthly_by_project(projects, transcripts, aggregates, today):
     """The Token Usage card "Per project, by month". projects: [dict(name, dir, sources, start (YYYY-MM or None), usage (proxy file text or
-    None), plog (processing log text or None))]; transcripts, aggregates: the texts of every transcript-usage and stats-cache-usage file
-    (None for a missing one; a message or day seen in several files counts once); today: a date (UTC).
-    -> dict(months, projects=[dict(name, rows)]), a row per month newest first: dict(month, state) with state "before_start" (the project's
-    start month is later), "no_data" (no source exists at all) or "data" with the four counts, `total`, `interactive` (transcripts),
+    None), plog (processing log text or None), reports ({day: URL} of report_links, optional))]; transcripts, aggregates: the texts of every
+    transcript-usage and stats-cache-usage file (None for a missing one; a message or day seen in several files counts once); today: a date
+    (UTC). -> dict(months, projects=[dict(name, rows)], unattributed=[the folder labels no project claims]), a row per month newest first:
+    dict(month, state) with state "before_start" (the project's start month is later), "no_data" (nothing of any source is the project's: no
+    proxy record, no transcript or aggregate record, no task, PC-79) or "data" with the four counts, `total`, `interactive` (transcripts),
     `unattended` (proxy and transcript records of an unattended kind), `aggregate` (stats cache, no split: in `total` only), `tasks`
-    (launched that month) and `last_day`. total = interactive + unattended + aggregate. An aggregate day goes to the only project started
-    by its month, else to UNASSIGNED; so do transcript sources no project claims. The UNASSIGNED group is listed only when it has tokens."""
+    (launched that month), `last_day` (any source), `last_day_report` (the report link of that day, else None), `sources` ({key of
+    MONTHLY_SOURCES: tokens} of the sources with records that month; headless: the transcript records of an unattended kind, the Workers of
+    the old design) and `shared` (the folders whose records count for this project and another that month). total = interactive +
+    unattended + aggregate. An aggregate day goes to the only project started by its month, else to UNASSIGNED; so do transcript sources
+    no project claims. The UNASSIGNED group is listed only when it has tokens."""
     months = _months(today)
     names = [p["name"] for p in projects]
-    blank = lambda: dict({k: 0 for k in (*USAGE_FIELDS, "total", "interactive", "unattended", "aggregate", "tasks")}, last_day=None)
+    blank = lambda: dict({k: 0 for k in (*USAGE_FIELDS, "total", "interactive", "unattended", "aggregate", "tasks")}, last_day=None, sources={},
+                         shared=[])
     acc = {n: {m: blank() for m in months} for n in names + [UNASSIGNED]}
+    has, unattributed = set(), set()
 
-    def put(name, day, c, kind):
+    def put(name, day, c, kind, src, shared=None):
+        has.add(name)
         r = acc[name].get(day[:7])
         if r is None:
             return
@@ -361,6 +391,9 @@ def monthly_by_project(projects, transcripts, aggregates, today):
         else:
             r["total"] += c["total"]
         r[kind] += c["total"]
+        r["sources"][src] = r["sources"].get(src, 0) + c["total"]
+        if shared and shared not in r["shared"]:
+            r["shared"].append(shared)
         if c["total"] and (r["last_day"] is None or day > r["last_day"]):
             r["last_day"] = day
     day_of = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).date().isoformat()
@@ -372,8 +405,13 @@ def monthly_by_project(projects, transcripts, aggregates, today):
                 continue
             seen.add(key)
             exact.add(day_of(t))
-            put(source_project(str(rec.get("source") or "?"), projects), day_of(t), _counts(rec),
-                "unattended" if rec.get("kind") in UNATTENDED_KINDS else "interactive")
+            label, unatt = str(rec.get("source") or "?"), rec.get("kind") in UNATTENDED_KINDS
+            owners = source_projects(label, projects)
+            if not owners:
+                unattributed.add(label)
+            for o in owners or [UNASSIGNED]:
+                put(o, day_of(t), _counts(rec), "unattended" if unatt else "interactive", "headless" if unatt else "interactive",
+                    label if len(owners) > 1 else None)
     agg_seen = set()
     for text in aggregates:
         for rec in _json_lines(text) or []:
@@ -383,25 +421,29 @@ def monthly_by_project(projects, transcripts, aggregates, today):
                 continue
             agg_seen.add((d, rec.get("model")))
             live = [p["name"] for p in projects if not p.get("start") or p["start"] <= d[:7]]
-            put(live[0] if len(live) == 1 else UNASSIGNED, d, dict(total=n), "aggregate")
+            put(live[0] if len(live) == 1 else UNASSIGNED, d, dict(total=n), "aggregate", "aggregate")
     for p in projects:
         for rec in _json_lines(p.get("usage")) or []:
             t = _epoch(rec.get("ts"))
             if t is not None:
-                put(p["name"], day_of(t), _counts(rec), "unattended")
+                put(p["name"], day_of(t), _counts(rec), "unattended", "proxy")
         for rec in _json_lines(p.get("plog")) or []:
             t = _epoch(rec.get("time"))
-            if t is not None and rec.get("state") == "launched" and day_of(t)[:7] in acc[p["name"]]:
-                acc[p["name"]][day_of(t)[:7]]["tasks"] += 1
-    shared = any(x is not None for x in (*transcripts, *aggregates))
+            if t is not None and rec.get("state") == "launched":
+                has.add(p["name"])
+                if day_of(t)[:7] in acc[p["name"]]:
+                    acc[p["name"]][day_of(t)[:7]]["tasks"] += 1
+    for r in (r for g in acc.values() for r in g.values()):
+        r["sources"] = {k: r["sources"][k] for k in MONTHLY_SOURCES if k in r["sources"]}
     out = []
     for p in projects:
-        some = shared or p.get("usage") is not None or p.get("plog") is not None
+        rep = p.get("reports") or {}
         out.append(dict(name=p["name"], rows=[dict(month=m, state="before_start") if p.get("start") and m < p["start"] else
-                                               dict(acc[p["name"]][m], month=m, state="data" if some else "no_data") for m in months]))
+                                               dict(acc[p["name"]][m], month=m, state="data" if p["name"] in has else "no_data",
+                                                    last_day_report=rep.get(acc[p["name"]][m]["last_day"])) for m in months]))
     if any(acc[UNASSIGNED][m]["total"] for m in months):
-        out.append(dict(name=UNASSIGNED, rows=[dict(acc[UNASSIGNED][m], month=m, state="data") for m in months]))
-    return dict(months=months, projects=out)
+        out.append(dict(name=UNASSIGNED, rows=[dict(acc[UNASSIGNED][m], month=m, state="data", last_day_report=None) for m in months]))
+    return dict(months=months, projects=out, unattributed=sorted(unattributed))
 
 
 def usage_report(usage_text, plog_text, goodbye_tokens, quota_text=None):
