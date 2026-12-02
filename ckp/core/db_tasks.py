@@ -4,6 +4,9 @@
 ckp/core/tasks_model.norm_issue and norm_events: the record shape of ckp/core/legacy_tasks.py read in reverse), so the derivation
 (tasks_model.derive), the question list and the page's JavaScript stay as they are. A task's state, priority and deadline become the
 labels the derivation reads; their label events carry the manager as actor, since the gate has already checked who may move a task.
+The baseline schema (docs/erm-baseline.md) has no class (the derivation's default, nice, stands for every task), one kind of dependency
+(a blocker) and the request `model` and `effort_level` of a task, carried as the labels `model-level:<model>` and `effort-level:<effort>`
+that tasks_model.levels_of reads.
 `history_events()` is the per-task history of the page, from the gate's `history`. Pure apart from reading the open connection."""
 import logging
 import re
@@ -15,6 +18,7 @@ log = logging.getLogger("ckp.db_tasks")
 STATE_LABEL = {"released": "released", "wip": "wip", "unmerged": "unmerged", "failed": "failed", "merged": "merged", "cancelled": "cancelled"}
 CLOSED = {"merged": "completed", "cancelled": "not_planned"}   # the states whose task is closed, with the close reason
 FILED_BY = re.compile(r"^filed by (\S+?)(?:;|$)")   # the gate's creation note (workflow.file_task)
+REQUEST = {"model": "model", "effort": "effort_level"}   # the page's level -> the task's column (the request)
 DISPATCHER = "Dispatcher"   # the actor shown for a move of the Dispatcher (a NULL actor in the gate)
 
 
@@ -51,7 +55,7 @@ def raw_copy(conn, pid, repo, manager):
     the jobs used, as `used`), plus the gate's history per task number for history_events."""
     tasks = _ok(W.list_tasks(conn, pid))
     deps = conn.execute("SELECT d.task1_id, d.task2_id FROM task_dependency d JOIN task t ON t.task_id=d.task2_id"
-                        " WHERE d.type='blocks' AND t.project_id=?", (pid,)).fetchall()
+                        " WHERE t.project_id=?", (pid,)).fetchall()
     blockers = {}
     for a, b in deps:
         if a.startswith(pid + "-"):
@@ -64,9 +68,9 @@ def raw_copy(conn, pid, repo, manager):
         created = hist[0]["at"] if hist else t["first_event_at"]
         state = t["state"]
         last_into = {h["to_state"]: h["at"] for h in hist if h["to_state"]}   # the time of the latest move into each state
-        labels = [f"type:{t['type']}", t["class"]] + (["question"] if t["type"] == "question" else [])
+        labels = [f"type:{t['type']}"] + (["question"] if t["type"] == "question" else [])
         labels += [f"module:{t['module']}"] if t["module"] else []
-        labels += [f"{k[:-6]}-level:{t[k]}" for k in W.LEVELS if t[k]]
+        labels += [f"{k}-level:{t[col]}" for k, col in REQUEST.items() if t[col]]
         protected = [(f"P{t['priority']}", created)] + ([(f"due:{t['deadline'][:10]}", created)] if t["deadline"] else [])
         if state in STATE_LABEL:
             protected.append((STATE_LABEL[state], last_into.get(state, created)))
@@ -86,6 +90,13 @@ def raw_copy(conn, pid, repo, manager):
             project[n] = dict(used=use["total"]["input_tokens"] + use["total"]["output_tokens"], jobs=len(use["attempts"]))
     log.info("%s: %d task(s) read from the database", pid, len(issues))
     return dict(issues=issues, events=events, project=project, histories=histories)
+
+
+def lookups(conn):
+    """The values the page's model and effort controls offer: the models of the table `model` that are not retired (by name) and the
+    efforts of `effort_level` (in their own order). -> {"model": [...], "effort": [...]}."""
+    models = [m["name"] for m in _ok(W.models(conn)) if not m["retired"]]
+    return {"model": models, "effort": [r[0] for r in conn.execute("SELECT name FROM effort_level ORDER BY rowid")]}
 
 
 def history_text(h):

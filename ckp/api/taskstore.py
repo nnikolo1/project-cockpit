@@ -4,12 +4,15 @@ The setting is per project (the project's settings file, named after the page's 
 a missing database file or a database without the project keep the project on GitHub. For a database project the state is built
 from the gate (ckp/core/db_tasks.py) on every look (a local read, no GitHub call and no hourly cache), and the page's task actions go
 through the gate as the owner; GitHub is asked only for what it alone holds: the module deadlines (its variable, hourly cache) and a
-task's pull request and merge commit, read by the task's branch name."""
+task's pull request and merge commit, read by the task's branch name.
+
+The baseline schema (ERM baseline 5 of 6, docs/erm-baseline.md): no class; blockers only; a task's request is its `model` and
+`effort_level`, offered by the page's two controls with the lookups' values (the state's `levels`, db_tasks.lookups) and saved through
+the gate's file_task and edit_task, the functions the `ckp task` commands write through; the page writes nothing the commands cannot."""
 import contextlib
 import json
 import logging
 import time
-import types
 
 from ckp.api import cache as api_cache, context as api_context, gh as api_gh
 from ckp.core import db_tasks, tasks_model as core_tasks_model, workflow as W
@@ -81,6 +84,7 @@ def build_state(p, pid):
     t0 = time.time()
     with connect() as conn:
         raw = db_tasks.raw_copy(conn, pid, p["repo"], p["manager"])
+        levels = db_tasks.lookups(conn)
     histories = raw.pop("histories")
     S = api_state.state_from_raw(p, raw, module_deadlines(p), source=dict(
         name=p.get("name", ""), repo=p["repo"], steering=api_context.CFG["steer"], simulate=False, project=p.get("project"), manager=p["manager"],
@@ -88,6 +92,7 @@ def build_state(p, pid):
     jobs = {n: v["jobs"] for n, v in raw["project"].items()}
     S["tasks"] = [dict(t, store="database", jobs=jobs.get(t["number"], 0)) for t in S["tasks"]]
     S["events"] = db_tasks.history_events(histories, pid)[:400]
+    S["levels"] = levels   # the values of the page's model and effort controls: the lookups
     log.info("state of %s from the database: %d tasks in %.2fs", p.get("name", ""), len(S["tasks"]), time.time() - t0)
     return S
 
@@ -152,23 +157,37 @@ def _prio_due(form):
     return fields
 
 
+def _request(conn, form, current=None, keep=False):
+    """The model and effort of a form as the gate's fields {model, effort_level}: '' or 'none' clears one (None: the policy default),
+    a value must be one the page's controls offer (db_tasks.lookups) or the task's own already; with `keep` a level the form leaves out
+    is left as it is. ValueError for any other value."""
+    offered, fields = db_tasks.lookups(conn), {}
+    for k, col in db_tasks.REQUEST.items():
+        v = form.get(k)
+        if v is None and keep:
+            continue
+        v = None if v in core_tasks_model.CLEAR or v is None else v
+        if v is not None and v not in offered[k] and v != (current or {}).get(col):
+            raise ValueError(f"unknown {k} {v!r}; one of {', '.join(offered[k]) or 'none known'} (or none for the default)")
+        fields[col] = v
+    return fields
+
+
 def act(p, pid, form, S):
     """One page action on a database task, through the gate as the owner; the same checks as the GitHub path (actions._plan) where
     they are the page's own. -> the message. ValueError: refused (nothing written, or the gate's refusal)."""
     from ckp.api import actions as api_actions
-    from ckp.core import tasks as core_tasks
     a = form.get("action")
     with connect() as conn:
         if a == "new":
-            title, typ, cls, mod = (form.get("title") or "").strip(), form.get("type") or "", form.get("cls") or "nice", form.get("module") or None
-            if not title or typ not in api_actions.TYPES or cls not in ("must", "nice"):
-                raise ValueError("a title, a known type and must/nice are required")
+            title, typ, mod = (form.get("title") or "").strip(), form.get("type") or "", form.get("module") or None
+            if not title or typ not in api_actions.TYPES:
+                raise ValueError("a title and a known type are required")
             if mod and not any(m["id"] == mod and not m.get("virtual") for m in S["modules"]):
                 raise ValueError(f"unknown module {mod!r}")
             parent = f"{pid}-{api_actions._task(S, form['parent'])['number']}" if form.get("parent") else None
-            lv = core_tasks_model.levels_of(api_actions.new_levels(form))
-            r = _check(W.file_task(conn, pid, title, form.get("desc") or "", TYPE_OF.get(typ, typ), cls, NEW_PRIORITY, ACTOR, module=mod,
-                                   parent=parent, model_level=lv["model"], effort_level=lv["effort"]))
+            r = _check(W.file_task(conn, pid, title, form.get("desc") or "", TYPE_OF.get(typ, typ), NEW_PRIORITY, ACTOR, module=mod,
+                                   parent=parent, **_request(conn, form)))
             return f"task filed as an embryo: {r['task_id']} {title}"
         t = api_actions._task(S, form.get("n"))
         tid = f"{pid}-{t['number']}"
@@ -206,13 +225,16 @@ def act(p, pid, form, S):
             if b["number"] == t["number"]:
                 raise ValueError("cannot change blockers of this task")
             fn = W.add_dependency if a == "block" else W.remove_dependency
-            _check(fn(conn, f"{pid}-{b['number']}", tid, "blocks", ACTOR))
+            _check(fn(conn, f"{pid}-{b['number']}", tid, ACTOR))
             return f"{t['key']} blocked by {b['key']}" if a == "block" else f"{t['key']} no longer blocked by {b['key']}"
-        if a == "levels":   # PC-193: the function of `ckp task set`, its database path
-            store = types.SimpleNamespace(conn=conn, actor=ACTOR)
-            r = core_tasks.set_levels(p, tid, form.get("model"), form.get("effort"), apply=True, store=store)
-            if not r["ok"]:
-                raise ValueError(r["error"])
+        if a == "levels":   # the task's model and effort (the request), through the gate's edit_task as the commands
+            if form.get("model") is None and form.get("effort") is None:
+                raise ValueError("nothing to set: give a model, an effort or both")
+            cur = _check(W.get_task(conn, tid))
+            if cur["state"] not in core_tasks_model.LEVEL_STAGES:
+                raise ValueError(f"{t['key']} is {cur['state']}; its model and effort can be set only while it is "
+                                 f"{' or '.join(core_tasks_model.LEVEL_STAGES)} (not yet WIP)")
+            _check(W.edit_task(conn, tid, ACTOR, **_request(conn, form, cur, keep=True)))
             got = _check(W.get_task(conn, tid))
-            return f"{t['key']} levels: model {got['model'] or 'default'}, effort {got['effort_level'] or 'default'}"
+            return f"{t['key']}: model {got['model'] or 'default'}, effort {got['effort_level'] or 'default'}"
     raise ValueError(f"{a} is not offered for a project whose tasks are in the database")
