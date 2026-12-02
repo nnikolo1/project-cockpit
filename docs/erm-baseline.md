@@ -27,7 +27,7 @@ Rule applied (constitution, "A table needs a business case"): each table says wh
 | `task_type` rows | `question` and `deployment` | F-1235, F-1377 |
 | levels | the model and the effort are recorded for the task (the request) and for the job (what ran); lookups, not CHECK constraints; the effort levels are those of Claude's API; the model names are the vendor's, not aliases; the table is called `model` and has "the full supported matrix" | F-1515 to F-1531, F-1546, F-1548 |
 | the policy table | the default model and effort per task type is part of the settings; effort is `xhigh` for all types for now | F-1525, F-1526 |
-| the model versions | recorded; the model lookup is refreshed on demand | F-1530, F-1531 |
+| the model versions | recorded; the model lookup is refreshed on demand; **the version is part of the model's name** (the owner's example: `opus_5`), so what `model` stores is the vendor's name for it with its version, exactly the string the Worker's `--model` takes; there is no separate version column | F-1530, F-1531, F-1549 |
 | no `analysis_type` | no decision or state depends on the type of an analysis | F-1544 |
 
 ## B. Mine, not decided by the Owner
