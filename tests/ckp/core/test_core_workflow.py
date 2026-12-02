@@ -19,11 +19,12 @@ def db(tmp_path):
 
 def dump(conn):
     """Everything the gate writes, to show that a refusal wrote nothing."""
-    return {t: conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall() for t in ("task", "event", "analysis", "task_dependency")}
+    return {t: conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall()
+            for t in ("task", "event", "analysis", "task_dependency", "model", "job")}
 
 
 def file(conn, project="PC", actor="owner", **kw):
-    args = dict(title="a title", description="a text", type="feature", class_="must", priority=2, at=T0)
+    args = dict(title="a title", description="a text", type="feature", priority=2, at=T0)
     args.update(kw)
     r = W.file_task(conn, project, actor=actor, **args)
     assert r["ok"], r
@@ -55,8 +56,10 @@ def test_file_task_inserts_the_task_and_its_creation_event(db):
     t = file(db, actor="interactive", module="taskqueue", deadline="2026-12-24", title="T", description="D")
     assert t == "PC-1"
     g = W.get_task(db, t)["data"]
-    assert (g["title"], g["description"], g["type"], g["class"], g["priority"], g["module"], g["deadline"], g["state"]) == \
-        ("T", "D", "feature", "must", 2, "taskqueue", "2026-12-24", "embryo")
+    assert (g["title"], g["description"], g["type"], g["priority"], g["module"], g["deadline"], g["state"]) == \
+        ("T", "D", "feature", 2, "taskqueue", "2026-12-24", "embryo")
+    assert (g["model"], g["effort_level"], g["analysis"]) == (None, None, None)
+    assert "class" not in g and "model_level" not in g and "analyses" not in g
     assert g["text_hash"] == W.text_hash("T", "D")
     h = W.history(db, t)["data"]
     assert len(h) == 1 and h[0]["transition_id"] is None and h[0]["at"] == T0 and "interactive" in h[0]["detail"]
@@ -74,14 +77,17 @@ def test_numbering_next_given_and_per_project(db):
     assert file(db, number=2) == "PC-2"
     assert file(db) == "PC-11"
     assert file(db, project="XY") == "XY-1"      # projects are independent
-    refused(db, W.file_task, "PC", "t", "d", "feature", "must", 2, "owner", number=9, match="exists already")
-    refused(db, W.file_task, "PC", "t", "d", "feature", "must", 2, "owner", number=0, match="positive")
+    refused(db, W.file_task, "PC", "t", "d", "feature", 2, "owner", number=9, match="exists already")
+    refused(db, W.file_task, "PC", "t", "d", "feature", 2, "owner", number=0, match="positive")
 
 
 @pytest.mark.parametrize("args, match", [
     (dict(project_id="ZZ"), "unknown project"),
     (dict(type="chore"), "unknown task type"),
-    (dict(class_="should"), "unknown class"),
+    (dict(class_="must"), "unexpected keyword"),
+    (dict(model_level="strong"), "unexpected keyword"),
+    (dict(effort_level="huge"), "unknown effort level"),
+    (dict(model=" claude-opus-5-5"), "model name"),
     (dict(priority=4), "priority"),
     (dict(priority="1"), "priority"),
     (dict(title="  "), "title"),
@@ -94,7 +100,7 @@ def test_numbering_next_given_and_per_project(db):
 ])
 def test_file_task_refusals(db, args, match):
     file(db)
-    full = dict(project_id="PC", title="t", description="d", type="feature", class_="must", priority=2, actor="owner")
+    full = dict(project_id="PC", title="t", description="d", type="feature", priority=2, actor="owner")
     full.update(args)
     refused(db, W.file_task, match=match, **full)
 
@@ -156,11 +162,11 @@ def test_failed_and_released_again(db):
 def test_edit_task_changes_fields_and_the_hash(db):
     p, t = file(db), file(db)
     h0 = W.get_task(db, t)["data"]["text_hash"]
-    r = W.edit_task(db, t, "interactive", title="new", type="bug", class_="nice", module="m", priority=1, deadline="2027-01-01", parent=p)
+    r = W.edit_task(db, t, "interactive", title="new", type="bug", module="m", priority=1, deadline="2027-01-01", parent=p)
     assert r["ok"], r
     g = W.get_task(db, t)["data"]
-    assert (g["title"], g["type"], g["class"], g["module"], g["priority"], g["deadline"], g["parent_id"]) == \
-        ("new", "bug", "nice", "m", 1, "2027-01-01", p)
+    assert (g["title"], g["type"], g["module"], g["priority"], g["deadline"], g["parent_id"]) == \
+        ("new", "bug", "m", 1, "2027-01-01", p)
     assert g["text_hash"] == W.text_hash("new", "a text") != h0
     W.edit_task(db, t, "owner", description="other")
     assert W.get_task(db, t)["data"]["text_hash"] == W.text_hash("new", "other")
@@ -181,7 +187,9 @@ def test_text_hash_changes_with_the_text():
     ("owner", {}, "nothing to edit"),
     ("owner", dict(type="chore"), "unknown task type"),
     ("owner", dict(priority=0), "priority"),
-    ("owner", dict(class_="x"), "unknown class"),
+    ("owner", dict(class_="must"), "cannot edit"),
+    ("owner", dict(model_level="strong"), "cannot edit"),
+    ("owner", dict(effort_level="huge"), "unknown effort level"),
     ("owner", dict(title=""), "title"),
     ("owner", dict(parent="PC-99"), "unknown task"),
     ("owner", dict(parent="PC-2"), "cycle"),   # PC-2 is the child of PC-1
@@ -199,14 +207,15 @@ def test_edit_unknown_task(db):
 
 # --- record_analysis
 
-def test_record_analysis_and_the_latest_per_type(db):
+def test_record_analysis_and_the_latest(db):
     t = file(db)
-    assert W.record_analysis(db, t, "brief compliance", "interactive", "clear", at="2026-12-01T11:00:00Z")["ok"]
-    assert W.record_analysis(db, t, "brief compliance", "owner", "flagged", ref="#3", detail="why")["ok"]
-    assert W.record_analysis(db, t, "research", "owner", "done")["ok"]
-    a = W.get_task(db, t)["data"]["analyses"]
-    assert set(a) == {"brief compliance", "research"}
-    assert (a["brief compliance"]["result"], a["brief compliance"]["ref"], a["brief compliance"]["actor"]) == ("flagged", "#3", "owner")
+    r = W.record_analysis(db, t, "interactive", "clear", at="2026-12-01T11:00:00Z")
+    assert r["ok"] and r["data"] == {"id": 1, "task_id": t}
+    assert W.record_analysis(db, t, "owner", "flagged", ref="#3", detail="why")["ok"]
+    a = W.get_task(db, t)["data"]["analysis"]
+    assert (a["result"], a["ref"], a["detail"], a["actor"]) == ("flagged", "#3", "why", "owner")
+    assert "type" not in a
+    assert db.execute("SELECT count(*) FROM analysis").fetchone()[0] == 2
 
 
 def test_no_analysis_is_no_guard(db):
@@ -214,26 +223,27 @@ def test_no_analysis_is_no_guard(db):
     chain(db, t, ("released", "owner"), ("wip", None), ("unmerged", None), ("merged", "owner"))
 
 
-@pytest.mark.parametrize("task, type, actor, result, match", [
-    ("PC-9", "research", "owner", "x", "unknown task"),
-    ("PC-1", "vibes", "owner", "x", "unknown analysis type"),
-    ("PC-1", "research", "worker", "x", "worker never writes"),
-    ("PC-1", "research", None, "x", "may not"),
-    ("PC-1", "research", "owner", " ", "needs a result"),
+@pytest.mark.parametrize("task, actor, result, kw, match", [
+    ("PC-9", "owner", "x", {}, "unknown task"),
+    ("PC-1", "worker", "x", {}, "worker never writes"),
+    ("PC-1", None, "x", {}, "may not"),
+    ("PC-1", "owner", " ", {}, "needs a result"),
+    ("PC-1", "owner", "x", dict(ref=3), "ref must be text"),
+    ("PC-1", "owner", "x", dict(type="research"), "unexpected keyword"),
 ])
-def test_record_analysis_refusals(db, task, type, actor, result, match):
+def test_record_analysis_refusals(db, task, actor, result, kw, match):
     file(db)
-    refused(db, W.record_analysis, task, type, actor, result, match=match)
+    refused(db, W.record_analysis, task, actor, result, match=match, **kw)
 
 
 # --- dependencies
 
 def test_blocks_and_the_derived_blocked_flag(db):
     a, b = file(db), file(db)
-    assert W.add_dependency(db, a, b, "blocks", "owner")["data"]["added"]
+    assert W.add_dependency(db, a, b, "owner")["data"] == {"task1_id": a, "task2_id": b}
     assert W.get_task(db, b)["data"]["blocked"] is True
     assert W.get_task(db, a)["data"]["blocked"] is False
-    assert W.get_task(db, b)["data"]["dependencies"] == [{"task1_id": a, "task2_id": b, "type": "blocks"}]
+    assert W.get_task(db, b)["data"]["dependencies"] == [{"task1_id": a, "task2_id": b}]
     chain(db, a, ("released", "owner"), ("wip", None), ("failed", None))
     assert W.get_task(db, b)["data"]["blocked"] is True          # failed is not merged
     chain(db, a, ("released", "owner"), ("wip", None), ("unmerged", None), ("merged", "owner"))
@@ -243,55 +253,41 @@ def test_blocks_and_the_derived_blocked_flag(db):
 
 def test_blocks_refuses_a_duplicate_and_cycles(db):
     a, b, c = file(db), file(db), file(db)
-    assert W.add_dependency(db, a, b, "blocks", "owner")["ok"]
-    assert W.add_dependency(db, b, c, "blocks", "interactive")["ok"]
-    refused(db, W.add_dependency, a, b, "blocks", "owner", match="already")
-    refused(db, W.add_dependency, b, a, "blocks", "owner", match="cycle")        # direct
-    refused(db, W.add_dependency, c, a, "blocks", "owner", match="cycle")        # longer
-    refused(db, W.add_dependency, a, a, "blocks", "owner", match="itself")
-    assert W.add_dependency(db, a, c, "blocks", "owner")["ok"]                  # a shortcut is no cycle
+    assert W.add_dependency(db, a, b, "owner")["ok"]
+    assert W.add_dependency(db, b, c, "interactive")["ok"]
+    refused(db, W.add_dependency, a, b, "owner", match="already")
+    refused(db, W.add_dependency, b, a, "owner", match="cycle")        # direct
+    refused(db, W.add_dependency, c, a, "owner", match="cycle")        # longer
+    refused(db, W.add_dependency, a, a, "owner", match="itself")
+    assert W.add_dependency(db, a, c, "owner")["ok"]                  # a shortcut is no cycle
 
 
-def test_related_is_stored_once_in_normal_order(db):
-    for _ in range(10):
-        file(db)
-    x = file(db, project="XY")
-    r = W.add_dependency(db, "PC-10", "PC-9", "related", "owner")["data"]      # numeric, not text order
-    assert (r["task1_id"], r["task2_id"], r["added"]) == ("PC-9", "PC-10", True)
-    r = W.add_dependency(db, "PC-9", "PC-10", "related", "owner")["data"]
-    assert r["added"] is False
-    assert W.add_dependency(db, x, "PC-2", "related", "owner")["data"]["task1_id"] == "PC-2"   # by project first
-    assert db.execute("SELECT COUNT(*) FROM task_dependency").fetchone()[0] == 2
-    assert W.get_task(db, "PC-10")["data"]["blocked"] is False                  # related is informational
-    assert W.remove_dependency(db, "PC-10", "PC-9", "related", "owner")["ok"]   # found in either order
-    assert db.execute("SELECT COUNT(*) FROM task_dependency").fetchone()[0] == 1
-
-
-def test_related_and_blocks_may_coexist(db):
-    a, b = file(db), file(db)
-    assert W.add_dependency(db, b, a, "blocks", "owner")["ok"]
-    assert W.add_dependency(db, b, a, "related", "owner")["ok"]
+def test_a_dependency_across_projects(db):
+    a, x = file(db), file(db, project="XY")
+    assert W.add_dependency(db, x, a, "owner")["ok"]
+    assert W.get_task(db, a)["data"]["blocked"] is True
 
 
 @pytest.mark.parametrize("fn", [W.add_dependency, W.remove_dependency])
-@pytest.mark.parametrize("t1, t2, type, actor, match", [
-    ("PC-1", "PC-9", "blocks", "owner", "unknown task"),
-    ("PC-9", "PC-1", "related", "owner", "unknown task"),
-    ("PC-1", "PC-2", "needs", "owner", "unknown dependency type"),
-    ("PC-1", "PC-2", "blocks", "worker", "worker never writes"),
-    ("PC-1", "PC-2", "blocks", None, "may not"),
+@pytest.mark.parametrize("args, match", [
+    (("PC-1", "PC-9", "owner"), "unknown task"),
+    (("PC-9", "PC-1", "owner"), "unknown task"),
+    (("PC-1", "PC-2", "worker"), "worker never writes"),
+    (("PC-1", "PC-2", None), "may not"),
+    (("PC-1", "PC-2", "blocks", "owner"), "positional argument"),   # the type is gone
 ])
-def test_dependency_refusals(db, fn, t1, t2, type, actor, match):
+def test_dependency_refusals(db, fn, args, match):
     file(db), file(db)
-    refused(db, fn, t1, t2, type, actor, match=match)
+    refused(db, fn, *args, match=match)
 
 
 def test_remove_dependency(db):
     a, b = file(db), file(db)
-    W.add_dependency(db, a, b, "blocks", "owner")
-    refused(db, W.remove_dependency, b, a, "blocks", "owner", match="no dependency")
-    assert W.remove_dependency(db, a, b, "blocks", "interactive")["ok"]
+    W.add_dependency(db, a, b, "owner")
+    refused(db, W.remove_dependency, b, a, "owner", match="no dependency")
+    assert W.remove_dependency(db, a, b, "interactive")["data"] == {"task1_id": a, "task2_id": b}
     assert W.get_task(db, b)["data"]["blocked"] is False
+    assert W.get_task(db, b)["data"]["dependencies"] == []
 
 
 # --- release_aged
@@ -377,4 +373,4 @@ def test_add_project_same_row_is_no_change_a_different_one_is_refused(db):
 def test_file_task_takes_the_detail_of_its_creation(db):
     t = file(db, detail="imported from owner/cockpit#4 (legacy created 2026-11-04T08:00:00Z)")
     assert W.history(db, t)["data"][0]["detail"].startswith("imported from")
-    refused(db, W.file_task, "PC", "t", "d", "feature", "must", 2, "owner", detail=3, match="detail must be text")
+    refused(db, W.file_task, "PC", "t", "d", "feature", 2, "owner", detail=3, match="detail must be text")
