@@ -12,7 +12,7 @@ fetch https://docs.python.org/3/library/http.client.html
 fetch --limit 50000 https://example.org/page     # at most 50 000 characters (default 200 000)
 ```
 
-It reads the page through the host proxy's relay, which passes only the hosts on the owner's allowlist (`package_hosts`, empty by default). The first line is the final URL and the HTTP status; then the page as plain text, links as `text (url)`; a last line `[cut: ...]` says how much was left out.
+It reads the page through the host proxy's relay, which passes the hosts on the owner's allowlist (`package_hosts`, empty by default) and, when the owner's setting `fetch_policy` is `open_for_research`, any `https` host for a task of type research. The first line is the final URL and the HTTP status; then the page as plain text, links as `text (url)`; a last line `[cut: ...]` says how much was left out.
 
 ## When
 

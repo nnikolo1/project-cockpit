@@ -411,11 +411,16 @@ class Dispatcher:
             # PC-170: the job id of this run, saved before the launch so that the proxy finds it on the Worker's first request
             job = f"{task.id}/{self.plog.runs(task.id) + 1}"
             st.setdefault("jobs", {})[user] = job
+            ttype = getattr(task, "type", None)   # PC-187: the proxy's relay reads it (`types`) to apply the fetch policy
+            st.setdefault("types", {}).pop(user, None)
+            if ttype:
+                st["types"][user] = ttype
             try:
                 save_state(self.state_path, st)
                 proc = self.runtime.launch(user, task.id, **kw)
             except BaseException:  # no Worker started: the folder must not mark the task as attempted
                 st["jobs"].pop(user, None)
+                st["types"].pop(user, None)
                 getattr(self.runtime, "discard_task", lambda t, **k: None)(task.id, **kw)
                 raise
         except rt.ContainerTimeout as e:
@@ -427,7 +432,7 @@ class Dispatcher:
             raise Skip(f"cannot prepare {task.id}: {e}")
         st["workers"][user] = {
             "task_id": task.id, "repo": repo_dir, "folder": folder, "pid": proc.pid, "launched": self.probes.now(),
-            "started": False, "job": job, **kw}
+            "started": False, "job": job, "type": ttype, **kw}
         self.plog.event(task.id, folder, "launched", worker=user)
         log.info("started %s for task %s (pid %s)", user, task.id, proc.pid)
         return f"started {user} on {task.id}: {seen}"
@@ -502,6 +507,7 @@ class Dispatcher:
             if did != "skipped: interval":
                 st["last_fired"] = self.probes.now()
             st["jobs"] = {u: j for u, j in (st.get("jobs") or {}).items() if u in st["workers"]}   # PC-170: a freed slot has no job
+            st["types"] = {u: t for u, t in (st.get("types") or {}).items() if u in st["workers"]}   # PC-187: nor a task type
             save_state(self.state_path, st)
         line = self.heartbeat(st, did, slept)
         self.plog.heartbeat(line)

@@ -35,7 +35,7 @@ class Task:
     must: bool = False
     filed_by: str = None
     project: str = None                   # the repository short name (docs/contracts/queue-interfaces.md, "The project key")
-
+    type: str = None                      # PC-187: the task's type (label `type:<t>`), which the relay's fetch policy reads
     def __post_init__(self):
         if self.project is None:
             self.project = project_of(self.id)
@@ -113,7 +113,7 @@ class GitHubTasks:
             r = _rank_inputs(t, by_key, unblocks)
             out.append(Task(id=f"{self.short}-{t['number']}", repo=self.repo, number=t["number"], title=t["title"], text=body[t["number"]],
                             priority=t["prio"] or 2, due=r["deadline"], blocked=r["blocked"], unblocks=r["unblocks"], must=t["cls"] == "must",
-                            filed_by=t["filed_by"]))
+                            filed_by=t["filed_by"], type=t.get("type")))
         log.info("%s: %d released task(s)", self.repo, len(out))
         return out
 

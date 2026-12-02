@@ -157,11 +157,12 @@ def test_check_reports_a_job_whose_interval_differs(cfg, capsys):
 def test_the_page_field_is_built_from_the_definition(cfg, monkeypatch):
     monkeypatch.setitem(C.CFG, "steer", True)
     fields = api_settings.get_settings(P)["fields"]
-    assert [f["key"] for f in fields] == [KEY, "token_inputs_interval_minutes", "package_hosts"]
+    assert [f["key"] for f in fields] == [KEY, "token_inputs_interval_minutes", "package_hosts", "fetch_policy"]
     assert fields[0] == dict(key=KEY, label="quota reading interval", description=fields[0]["description"], type="int", unit="minutes",
-                             minimum=1, maximum=60, default=3, scope="global", name=None, value=3, error=None)
+                             minimum=1, maximum=60, choices=None, default=3, scope="global", name=None, value=3, error=None)
     assert (fields[1]["minimum"], fields[1]["maximum"], fields[1]["value"]) == (5, 1440, 60)
     assert (fields[2]["type"], fields[2]["default"], fields[2]["value"]) == ("list:str", [], [])   # PC-160: empty by default
+    assert (fields[3]["choices"], fields[3]["default"], fields[3]["value"]) == (["allowlist", "open_for_research"], "allowlist", "allowlist")
 
 
 @pytest.mark.ui_action("server:setting", "server:setting/refused")

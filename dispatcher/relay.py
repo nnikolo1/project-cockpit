@@ -23,16 +23,24 @@ async def pipe(reader, writer):
         log.debug("pipe ended: %s", e)  # the peer closed first; normal
 
 
+ACTIVE = set()   # the running connection handlers: the loop holds tasks only weakly, and a collected one would leave its sockets open
+
+
 async def handle(client_r, client_w, socket_path):
+    me = asyncio.current_task()
+    ACTIVE.add(me)
     try:
-        up_r, up_w = await asyncio.open_unix_connection(socket_path)
-    except OSError as e:
-        log.warning("cannot reach %s: %s", socket_path, e)
+        try:
+            up_r, up_w = await asyncio.open_unix_connection(socket_path)
+        except OSError as e:
+            log.warning("cannot reach %s: %s", socket_path, e)
+            client_w.close()
+            return
+        await asyncio.gather(pipe(client_r, up_w), pipe(up_r, client_w))
+        up_w.close()
         client_w.close()
-        return
-    await asyncio.gather(pipe(client_r, up_w), pipe(up_r, client_w))
-    up_w.close()
-    client_w.close()
+    finally:
+        ACTIVE.discard(me)
 
 
 async def serve(port, socket_path, ready=None):

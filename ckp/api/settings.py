@@ -15,7 +15,7 @@ from ckp import settings as settings_module
 from ckp.settings import definition as settings_definition, service as settings_service
 log = logging.getLogger("cockpit")
 
-PAGE_KEYS = ("quota_interval_minutes", "token_inputs_interval_minutes", "package_hosts")   # the settings the page edits today; a generic form for every definition entry is a later task
+PAGE_KEYS = ("quota_interval_minutes", "token_inputs_interval_minutes", "package_hosts", "fetch_policy")   # the settings the page edits today; a generic form for every definition entry is a later task
 
 
 def field(key, scope=None, name=None):
@@ -24,7 +24,7 @@ def field(key, scope=None, name=None):
     lo, hi = settings_definition.bounds(s)
     r = settings_service.get(key, scope, name)
     return dict(key=key, label=s["label"], description=s["description"], type=s["type"], unit=s["unit"], minimum=lo, maximum=hi,
-                default=s["default"], scope=scope or s["scope"], name=name, value=r["data"]["value"] if r["ok"] else None, error=r["error"])
+                choices=list(s["choices"]) if s["choices"] else None, default=s["default"], scope=scope or s["scope"], name=name, value=r["data"]["value"] if r["ok"] else None, error=r["error"])
 
 
 def save_setting(p, form):

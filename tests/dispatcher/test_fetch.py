@@ -26,10 +26,16 @@ PAGE = (b"<html><head><title>Demo</title><style>p{color:red}</style><script>aler
         b"<a href='https://other.example/z'>elsewhere</a>.</p><noscript>enable js</noscript><a href='#top'>top</a></body></html>")
 
 
+SLOT = {}   # PC-187: the fetch policy and the Dispatcher's state file of the running `site`
+
+
 @pytest.fixture
-def site():
-    """The proxy on a Unix socket, the relay of 4f on a loopback port in front of it; returns (relay URL, upstream calls, listed hosts)."""
+def site(monkeypatch):
+    """The proxy on a Unix socket, the relay of 4f on a loopback port in front of it; returns (relay URL, upstream calls, listed hosts).
+    fetch names the slot worker1 (PACKAGE_RELAY_TOKEN); SLOT holds the fetch policy and the state file the proxy reads."""
     d = tempfile.mkdtemp(dir="/tmp")
+    SLOT.update(policy="allowlist", state=os.path.join(d, "state.json"))
+    monkeypatch.setenv("PACKAGE_RELAY_TOKEN", "dummy-f")
     sock = os.path.join(d, "p.sock")
     calls, hosts = [], set()
     answers = {
@@ -44,14 +50,15 @@ def site():
         "/slow": None,
     }
 
-    def upstream(method, host, path, headers):
+    def upstream(method, host, path, headers, public_only=False):
         calls.append((method, host, path))
         if path == "/slow":
             time.sleep(1.0)
         status, h, body = answers[path]
         return status, h + [("Content-Length", str(len(body)))], iter([body])
 
-    srv = proxy.make_server(sock, "REAL", {}, proxy.Usage(), None, package_hosts=lambda: hosts, package_upstream=upstream)
+    srv = proxy.make_server(sock, "REAL", {"dummy-f": "worker1"}, proxy.Usage(), None, state_path=SLOT["state"],
+                            package_hosts=lambda: hosts, package_upstream=upstream, fetch_policy=lambda: SLOT["policy"])
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
@@ -123,6 +130,27 @@ def test_a_redirect_to_another_host_is_refused(site):
     assert e.value.code == fetch.EXIT_REDIRECT and [c[1] for c in calls] == ["docs.example"]
     with pytest.raises(fetch.Refused, match="more than 5 redirects"):
         run("https://docs.example/loop", base)
+
+
+def test_a_research_task_reads_any_https_host_and_follows_redirects_under_open_for_research(site):
+    base, calls, hosts = site
+    with open(SLOT["state"], "w") as f:
+        json.dump({"jobs": {"worker1": "pc-9/1"}, "types": {"worker1": "research"}}, f)
+    with pytest.raises(fetch.Refused, match="host not on the allowlist"):   # the default policy: the allowlist (empty) applies
+        run("https://docs.example/a.html", base)
+    SLOT["policy"] = "open_for_research"
+    assert run("https://docs.example/a.html", base)[0] == "https://docs.example/a.html 200"
+    assert run("https://docs.example/away", base)[0] == "https://other.example/a.html 200"     # the relay rewrote the Location
+    assert [c[1] for c in calls] == ["docs.example", "docs.example", "other.example"]
+
+
+def test_a_request_without_the_slot_token_is_refused(site, monkeypatch):
+    base, calls, hosts = site
+    hosts.add("docs.example")
+    monkeypatch.delenv("PACKAGE_RELAY_TOKEN")
+    with pytest.raises(fetch.Refused, match="unknown slot") as e:
+        run("https://docs.example/a.html", base)
+    assert e.value.code == fetch.EXIT_REFUSED and calls == []
 
 
 def test_a_non_text_type_is_refused(site):
