@@ -38,7 +38,7 @@ from ckp.core.commits import (  # noqa: F401
 from ckp.core.usage import (  # noqa: F401
     WINDOW_SECONDS, _json_lines, _epoch, _counts, _add, HISTORY_DAYS, _pct, _iso, MONTHLY_MONTHS, _period, _periods, _held_peaks, _quota,
     SESSIONS_SHOWN, _message_counts, _period_skeleton, record_kind, transcript_report, heat_days, _history, _add_messages, MONTHS_SHOWN,
-    UNATTENDED_KINDS, UNASSIGNED, _months, source_project, monthly_by_project, usage_report, WEEK_SECONDS, QUOTA_KINDS, _utc, vendor_windows,
+    UNATTENDED_KINDS, UNASSIGNED, _months, source_projects, source_project, REPORT_NAME_DAY, report_links, MONTHLY_SOURCES, monthly_by_project, usage_report, WEEK_SECONDS, QUOTA_KINDS, _utc, vendor_windows,
     estimate_percent, _quota_kind, quota_estimates,
 )
 from ckp.core.tasks_model import (  # noqa: F401

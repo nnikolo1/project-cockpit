@@ -942,7 +942,7 @@ function vBacklog(){
    outlined cell, tip(day,null)), not zero (PC-106). Each day cell carries its hover text in data-tip, shown at once by the page's own tooltip
    (heatTip) on mouse hover and keyboard focus; today's cell is the one tab stop, the arrow keys move between days. */
 function shade(n,mx){return !n||n<=0||!mx?0:Math.min(4,Math.ceil(4*n/mx));}
-function heatmap(vals,tip,legend,nodata){
+function heatmap(vals,tip,legend,nodata,link){  /* link(day) -> URL or null (optional): a click or Enter on that day's cell opens it (PC-79) */
   const U=s=>{const x=s.split('-');return Date.UTC(+x[0],+x[1]-1,+x[2]);},iso=t=>new Date(t).toISOString().slice(0,10),DAY=864e5;
   const t0=U(TODAY),mon=t0-((new Date(t0).getUTCDay()+6)%7)*DAY,start=mon-51*7*DAY;
   let mx=0;for(let t=start;t<=t0;t+=DAY)mx=Math.max(mx,vals[iso(t)]||0);
@@ -952,8 +952,8 @@ function heatmap(vals,tip,legend,nodata){
     const m=new Date(start+w*7*DAY).getUTCMonth();months+='<span>'+(m!==prev?MN[m]:'')+'</span>';prev=m;
     for(let r=0;r<7;r++){const t=start+(w*7+r)*DAY;
       if(t>t0){cells+='<i></i>';continue;}
-      const d=iso(t),nd=nodata&&!(d in vals),n=nd?null:vals[d]||0,x=esc(tip(d,n));
-      cells+='<i class="c '+(nd?'nd':'l'+shade(n,mx))+'" role="img" tabindex="'+(t===t0?0:-1)+'" data-tip="'+x+'" aria-label="'+x+'"></i>';}
+      const d=iso(t),nd=nodata&&!(d in vals),n=nd?null:vals[d]||0,x=esc(tip(d,n)),u=link&&link(d);
+      cells+='<i class="c '+(nd?'nd':'l'+shade(n,mx))+'" role="img" tabindex="'+(t===t0?0:-1)+'" data-tip="'+x+'" aria-label="'+x+'"'+(u?' data-href="'+esc(u)+'"':'')+'></i>';}
   }
   return '<div class="heat"><div class="m">'+months+'</div><div class="g">'+cells+'</div><div class="lg">Less '+[0,1,2,3,4].map(i=>'<i class="c l'+i+'"></i>').join('')+' More'+(nodata?' &nbsp; <i class="c nd"></i> no data':'')+(legend?' &nbsp; '+legend:'')+'</div></div>';
 }
@@ -1169,13 +1169,21 @@ function projectsCard(){
   const nf=x=>x.toLocaleString('en-US'),M=USE.monthly,MN=['January','February','March','April','May','June','July','August','September','October','November','December'];
   const T='Per project, by month',mon=m=>MN[+m.slice(5,7)-1]+' '+m.slice(0,4);
   if(!M)return '<div class="card"><h2>'+T+'</h2><span class="muted">no data</span></div>';
-  const cols=USEF.map(f=>'<th>'+f[1]+'</th>').join('')+'<th>Interactive</th><th>Unattended</th><th>Tasks</th><th>Last day with use</th>';
+  const cols=USEF.map(f=>'<th>'+f[1]+'</th>').join('')+'<th>Interactive</th><th>Unattended</th><th>Tasks</th><th>Last day with use</th><th>Sources</th>';
+  /* Sources (PC-79): what the row counts, each with its tokens; headless = the Worker sessions of the old design, shown apart from the proxy */
+  const SN={proxy:'Workers (proxy)',interactive:'interactive sessions',headless:'headless Worker sessions (old design)',aggregate:'statistics cache (daily aggregate, no split)'};
+  const srcs=r=>Object.keys(r.sources||{}).map(k=>esc(SN[k]||k)+' '+nf(r.sources[k])).join(' · ')+((r.shared||[]).length?' <span class="muted" title="listed by more than one project: its totals are shown for each">(shared folder: '+r.shared.map(esc).join(', ')+')</span>':'');
+  const last=r=>r.last_day_report?'<a href="'+esc(r.last_day_report)+'" target="_blank" rel="noopener" title="the session report of that day">'+esc(r.last_day)+'</a>':esc(r.last_day||'');
   const row=(p,r,i)=>'<tr><td>'+(i?'':esc(p.name))+'</td><td class="mono">'+esc(mon(r.month))+(r.aggregate?' <span class="muted" title="'+nf(r.aggregate)+' tokens of the tool’s statistics cache, counted in the sum only">incl. daily aggregate, no split</span>':'')+'</td>'
-    +(r.state==='before_start'?'<td class="muted" colspan="9">before the project started</td>':r.state==='no_data'?'<td class="muted" colspan="9">no data</td>'
-      :USEF.map(f=>'<td class="mono">'+nf(r[f[0]])+'</td>').join('')+'<td class="mono">'+nf(r.interactive)+'</td><td class="mono">'+nf(r.unattended)+'</td><td class="mono">'+r.tasks+'</td><td class="mono">'+esc(r.last_day||'')+'</td>')+'</tr>';
-  return '<div class="card"><h2>'+T+'</h2><span class="muted">'+M.months.map(mon).join(', ')+' (UTC). Interactive: the session transcripts, assigned to a project by their folder; unattended: the Workers’ proxy and headless runs. Months before the transcripts come from the statistics cache as a daily aggregate without a split, counted in the sum only. Sessions no project claims are listed as “unassigned”.</span>'
+    +(r.state==='before_start'?'<td class="muted" colspan="10">before the project started</td>':r.state==='no_data'?'<td class="muted" colspan="10">no data</td>'
+      :USEF.map(f=>'<td class="mono">'+nf(r[f[0]])+'</td>').join('')+'<td class="mono">'+nf(r.interactive)+'</td><td class="mono">'+nf(r.unattended)+'</td><td class="mono">'+r.tasks+'</td><td class="mono">'+last(r)+'</td><td style="font-size:12px">'+srcs(r)+'</td>')+'</tr>';
+  const un=M.unattributed||[];
+  return '<div class="card"><h2>'+T+'</h2><span class="muted">'+M.months.map(mon).join(', ')+' (UTC). Interactive: the session transcripts, assigned to a project by their folder; unattended: the Workers’ proxy and headless runs. Months before the transcripts come from the statistics cache as a daily aggregate without a split, counted in the sum only. Sources names what each row counts. Sessions no project claims are listed as “unassigned”.</span>'
    +'<div class="tblbox narrow"><table><thead><tr><th>Project</th><th>Month</th>'+cols+'</tr></thead><tbody>'
-   +M.projects.map(p=>p.rows.map((r,i)=>row(p,r,i)).join('')).join('')+'</tbody></table></div></div>';
+   +M.projects.map(p=>p.rows.map((r,i)=>row(p,r,i)).join('')).join('')+'</tbody></table></div>'
+   +'<p class="muted" style="font-size:13px;margin:8px 0 0">A project counts the transcript folders it lists (<span class="mono">transcript_sources</span>), else the folders named after its directory; a folder listed by two projects is counted for both, marked “shared folder”. '
+   +(un.length?'Not attributed to any project, so counted in no project’s row: '+un.map(x=>'<span class="mono">'+esc(x)+'</span>').join(', ')+'.':'Every transcript folder is attributed to a project.')
+   +' “Last day with use” links to the session report of that day where the project has one (<span class="mono">session_reports</span>); no numbers are taken from the reports.</p></div>';
 }
 /* The order of the Token Usage cards, top to bottom (owner, 2026-11-24, PC-81): the one place to change it; a card with nothing to show is left out without a gap */
 const USAGE_ORDER=['windows','heatmap','readings','estimates','sessions','days','quota','projects','fit','tasks'];  // the one list that fixes the order of the Token Usage cards
@@ -1184,8 +1192,8 @@ function vUsage(){
   if(!USE)return head+'<div class="card"><span class="muted">no data</span></div></div>';
   const nf=x=>x==null?'no data':x.toLocaleString('en-US');
   const tk=USE.tasks;
-  const HD=USE.heatmap||{},dv={},fh={},SRC=k=>k==='statistics cache'?'statistics cache (daily aggregate, no split)':k;Object.keys(HD).forEach(d=>{dv[d]=HD[d].total;});((USE.quota&&USE.quota.days)||[]).forEach(r=>{if(r.five_hour!=null)fh[r.key]=r.five_hour;});
-  const hm='<div class="card"><h2>Tokens per day</h2>'+heatmap(dv,(d,n)=>(n==null?'no data on '+d+': no source covers this day':nf(n)+' tokens on '+d+Object.keys(HD[d].sources).map(k=>'\n'+SRC(k)+': '+nf(HD[d].sources[k])).join(''))+(fh[d]!=null?'\nhighest 5-hour reading '+fh[d]+' %':''),'Sum of the four token counts per day (UTC) of the proxy file (Workers), the interactive transcripts (as the day rows of the sessions history) and, for days without transcripts, the statistics cache’s daily total (no split); the hover text names the sources of a day. An outlined cell is a day no source covers (no data), unlike a zero day.',true)+'</div>';
+  const RP=USE.reports||{},HD=USE.heatmap||{},dv={},fh={},SRC=k=>k==='statistics cache'?'statistics cache (daily aggregate, no split)':k;Object.keys(HD).forEach(d=>{dv[d]=HD[d].total;});((USE.quota&&USE.quota.days)||[]).forEach(r=>{if(r.five_hour!=null)fh[r.key]=r.five_hour;});
+  const hm='<div class="card"><h2>Tokens per day</h2>'+heatmap(dv,(d,n)=>(n==null?'no data on '+d+': no source covers this day':nf(n)+' tokens on '+d+Object.keys(HD[d].sources).map(k=>'\n'+SRC(k)+': '+nf(HD[d].sources[k])).join(''))+(fh[d]!=null?'\nhighest 5-hour reading '+fh[d]+' %':'')+(RP[d]?'\nsession report: '+RP[d].split('/').pop()+' (click to open)':''),'Sum of the four token counts per day (UTC) of the proxy file (Workers), the interactive transcripts (as the day rows of the sessions history) and, for days without transcripts, the statistics cache’s daily total (no split); the hover text names the sources of a day and its session report, if any (a click opens it; no numbers are taken from it). An outlined cell is a day no source covers (no data), unlike a zero day.',true,d=>RP[d]||null)+'</div>';
   const C={windows:()=>usageTable('Usage per 5-hour window',USE.windows&&USE.windows.map(r=>Object.assign({},r,{start:r.key,key:r.key+' ('+r.kind+')'})),NOUSE,windowQuota(USE.quota),'the window’s highest reading'),heatmap:()=>hm,
    readings:()=>latestCard(USE.quota),estimates:()=>estimateCard(USE.estimates),sessions:()=>sessionCards(USE.sessions),days:()=>usageTable('Usage per day',USE.days,NOUSE,dayQuota(USE.quota),'the day’s highest reading'),quota:()=>quotaCard(USE.quota),
    projects:()=>projectsCard(),fit:()=>fitCard(USE.reconcile),
@@ -1583,10 +1591,12 @@ function heatTip(el){
 const tipCell=e=>e.target.closest&&e.target.closest('.heat [data-tip]');
 document.addEventListener('mouseover',e=>{const a=document.activeElement;heatTip(tipCell(e)||(a&&a.matches&&a.matches('.heat [data-tip]')?a:null));});
 document.addEventListener('focusin',e=>heatTip(tipCell(e)));
+document.addEventListener('click',e=>{const c=e.target.closest&&e.target.closest('.heat [data-href]');if(c)window.open(c.dataset.href,'_blank','noopener');});  /* a day with a session report (PC-79) */
 document.addEventListener('focusout',()=>heatTip(null));
 document.addEventListener('scroll',()=>heatTip(null),true);
 document.addEventListener('keydown',function(e){const c=tipCell(e);if(!c)return;
   if(e.key==='Escape'){heatTip(null);return;}
+  if(e.key==='Enter'&&c.dataset.href){window.open(c.dataset.href,'_blank','noopener');return;}
   const k={ArrowUp:-1,ArrowDown:1,ArrowLeft:-7,ArrowRight:7}[e.key];if(!k)return;
   const a=[...c.parentNode.children],n=a[a.indexOf(c)+k];e.preventDefault();
   if(n&&n.dataset.tip){c.tabIndex=-1;n.tabIndex=0;n.focus();}});
