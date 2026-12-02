@@ -1570,7 +1570,8 @@ function act(a,ds){
    case 'accept':case 'dismiss':post({action:a,n:+ds.n,id:ds.id});break;
   }
 }
-document.addEventListener('click',function(e){const b=e.target.closest('[data-act]');if(!b)return;if(b.classList.contains('drawer-bg')&&e.target!==b)return;
+document.addEventListener('click',function(e){const h=e.target.closest('.heat [data-href]');if(h&&h.dataset&&h.dataset.href){window.open(h.dataset.href,'_blank','noopener');return;}   /* a day with a session report (PC-79): one click handler for the page */
+  const b=e.target.closest('[data-act]');if(!b)return;if(b.classList.contains('drawer-bg')&&e.target!==b)return;
   try{act(b.dataset.act,b.dataset);}catch(x){note('script',b.dataset.act,b.dataset.k,String(x&&x.message||x));say('This click failed in the page: '+(x&&x.message||x),6000);}});
 window.addEventListener('error',e=>note('script','','',String(e.message||e.error||'script error')));
 window.addEventListener('unhandledrejection',e=>note('script','','',String(e.reason&&e.reason.message||e.reason||'unhandled rejection')));
@@ -1594,7 +1595,6 @@ function heatTip(el){
 const tipCell=e=>e.target.closest&&e.target.closest('.heat [data-tip]');
 document.addEventListener('mouseover',e=>{const a=document.activeElement;heatTip(tipCell(e)||(a&&a.matches&&a.matches('.heat [data-tip]')?a:null));});
 document.addEventListener('focusin',e=>heatTip(tipCell(e)));
-document.addEventListener('click',e=>{const c=e.target.closest&&e.target.closest('.heat [data-href]');if(c)window.open(c.dataset.href,'_blank','noopener');});  /* a day with a session report (PC-79) */
 document.addEventListener('focusout',()=>heatTip(null));
 document.addEventListener('scroll',()=>heatTip(null),true);
 document.addEventListener('keydown',function(e){const c=tipCell(e);if(!c)return;
