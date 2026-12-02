@@ -35,8 +35,8 @@ def job(conn, attempt=1, **kw):
     conn.execute(f"INSERT INTO job ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
 
 
-def folder_with(tmp_path, *names):
-    f = tmp_path / "m"
+def folder_with(tmp_path, *names, name="m"):
+    f = tmp_path / name
     f.mkdir()
     for n in names:
         shutil.copy(taskdb.MIGRATIONS / n, f)
@@ -50,15 +50,16 @@ def test_versions_1_to_3_upgrade_to_4_and_keep_their_data(tmp_path, have):
     conn.execute("INSERT INTO project VALUES ('PC', 'cockpit', 'owner/cockpit')")
     task(conn)
     conn.close()
-    conn = taskdb.open_db(tmp_path / "w.db")
+    conn = taskdb.open_db(tmp_path / "w.db", folder_with(tmp_path, *NAMES, "0004_levels.sql", name="up"))
     assert taskdb.version(conn) == 4
     assert conn.execute("SELECT task_id, model_level, effort_level FROM task").fetchall() == [("PC-1", None, None)]
     conn.close()
 
 
 def test_version_4_is_left_alone(tmp_path):
-    taskdb.open_db(tmp_path / "w.db").close()
-    conn = taskdb.open_db(tmp_path / "w.db")   # a second run would fail on CREATE TABLE and ADD COLUMN
+    upto4 = folder_with(tmp_path, *NAMES, "0004_levels.sql")   # a later migration has its own tests
+    taskdb.open_db(tmp_path / "w.db", upto4).close()
+    conn = taskdb.open_db(tmp_path / "w.db", upto4)   # a second run would fail on CREATE TABLE and ADD COLUMN
     assert taskdb.version(conn) == 4
     assert conn.execute("SELECT count(*) FROM model_level").fetchone()[0] == 3
     conn.close()

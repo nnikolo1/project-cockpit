@@ -17,9 +17,10 @@ log = logging.getLogger("ckp.workflow")
 WRITERS = ("owner", "interactive")   # the actors who file, edit, analyse and relate; None (the Dispatcher) only moves
 EDITABLE = {"title": "title", "description": "description", "type": "type", "class_": "class", "class": "class",
             "module": "module", "priority": "priority", "deadline": "deadline", "parent": "parent_id",
-            "model_level": "model_level", "effort_level": "effort_level"}
+            "model_level": "model_level", "effort_level": "effort_level", "model": "model"}
 LEVELS = ("model_level", "effort_level")   # the requested levels (migration 0004); also the names of their lookup tables
-LEVELS_CHANGE = ("embryo", "released")     # the states in which a task's levels may change
+REQUEST = LEVELS + ("model",)              # what a task requests of its Worker: the levels and the exact model pin (0005)
+LEVELS_CHANGE = ("embryo", "released")     # the states in which a task's levels and model pin may change
 OUTCOMES = ("unmerged", "failed", "refused", "killed", "gave_up")   # how a job ended (migration 0002)
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens")
 NOT_STARTABLE = ("question", "deployment")   # task types never assigned to a Worker: never auto-released, never started
@@ -130,6 +131,27 @@ def _level(conn, table, value):
     _lookup(conn, table, value, what)
 
 
+def model_family(model_id):
+    """The vendor's tier of a model id: the word after `claude-` (claude-opus-4-5 -> opus), else `unknown`; the same rule as
+    migration 0005."""
+    m = re.match(r"claude-([a-z]+)(?:-|$)", model_id.lower())
+    return m.group(1) if m else "unknown"
+
+
+def _model(conn, model_id, register=False):
+    """None (no model) or a model id as text; with `register`, an id not yet in the table `model` is added (level null, family
+    from the id), inside the caller's transaction. Returns True when it was registered."""
+    if model_id is None:
+        return False
+    if not isinstance(model_id, str) or not model_id.strip() or model_id != model_id.strip():
+        raise Refused(f"a model must be a model id as text, not {model_id!r}")
+    if not register or conn.execute("SELECT 1 FROM model WHERE id=?", (model_id,)).fetchone():
+        return False
+    conn.execute("INSERT INTO model (id, level, family) VALUES (?, NULL, ?)", (model_id, model_family(model_id)))
+    log.info("model %s registered (family %s)", model_id, model_family(model_id))
+    return True
+
+
 def _levels_note(levels):
     """The levels given ({name: level or None}) in words for an event's detail and the log; '' when none is given."""
     return "; ".join(f"{k} {v}" for k, v in levels.items() if v is not None)
@@ -174,6 +196,7 @@ def _fields(conn, row):
             raise Refused(f"deadline must be an ISO date, not {row['deadline']!r}") from None
     for k in LEVELS:
         _level(conn, k, row[k])
+    _model(conn, row["model"])
     if row["parent_id"] is not None:
         _task(conn, row["parent_id"])
         seen, p = {row["task_id"]}, row["parent_id"]
@@ -210,15 +233,16 @@ def add_project(conn, project_id, name, repo, actor):
 
 @_gate
 def file_task(conn, project_id, title, description, type, class_, priority, actor, module=None, deadline=None, parent=None,
-              number=None, at=None, detail=None, model_level=None, effort_level=None):
+              number=None, at=None, detail=None, model_level=None, effort_level=None, model=None):
     """File a task (an embryo) and its creation event. The number is the project's highest plus one unless given; `detail`
     (the import's note on the creation) replaces the default `filed by <actor>`. The requested levels (migration 0004; None:
-    the policy default) are named in the creation event's detail."""
+    the policy default) and the exact model pin (migration 0005; overrides the level; an unknown id is registered) are named
+    in the creation event's detail."""
     _actor(actor, WRITERS)
     if detail is not None and not isinstance(detail, str):
         raise Refused("detail must be text")
     stamp = _stamp(at)
-    levels = {"model_level": model_level, "effort_level": effort_level}
+    levels = {"model_level": model_level, "effort_level": effort_level, "model": model}
 
     def work():
         _project(conn, project_id)
@@ -235,6 +259,7 @@ def file_task(conn, project_id, title, description, type, class_, priority, acto
         row = dict(task_id=task_id, project_id=project_id, parent_id=parent, title=title, description=description, type=type,
                    **{"class": class_}, module=module, priority=priority, deadline=deadline, **levels)
         _fields(conn, row)
+        _model(conn, model, register=True)
         row["text_hash"] = text_hash(title, description)
         conn.execute(f"INSERT INTO task ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
         note = "; ".join(x for x in (detail or f"filed by {_who(actor)}", _levels_note(levels)) if x)
@@ -277,18 +302,21 @@ def move(conn, task_id, to_state, actor, detail="", at=None):
 
 
 @_gate
-def release(conn, task_id, actor, model_level=None, effort_level=None, at=None):
-    """Move a task to released (from embryo or failed) and, in the same transaction, set the levels given (None keeps the
-    task's own); the release event's detail names them."""
+def release(conn, task_id, actor, model_level=None, effort_level=None, at=None, model=None):
+    """Move a task to released (from embryo or failed) and, in the same transaction, set the levels and the model pin given
+    (None keeps the task's own; an unknown model id is registered); the release event's detail names them."""
     _actor(actor, WRITERS)
     stamp = _stamp(at)
-    levels = {k: v for k, v in (("model_level", model_level), ("effort_level", effort_level)) if v is not None}
+    levels = {k: v for k, v in (("model_level", model_level), ("effort_level", effort_level), ("model", model)) if v is not None}
 
     def work():
-        for k, v in levels.items():
-            _level(conn, k, v)
+        for k in LEVELS:
+            if k in levels:
+                _level(conn, k, levels[k])
+        _model(conn, model)
         detail = "; ".join(x for x in (f"released by {actor}", _levels_note(levels)) if x)
         frm = _move(conn, task_id, "released", actor, detail, stamp)
+        _model(conn, model, register=True)
         if levels:
             conn.execute(f"UPDATE task SET {', '.join(k + '=?' for k in levels)} WHERE task_id=?", [*levels.values(), task_id])
         return frm
@@ -301,7 +329,8 @@ def release(conn, task_id, actor, model_level=None, effort_level=None, at=None):
 @_gate
 def edit_task(conn, task_id, actor, **fields):
     """Change title, description (text_hash recomputed), type, class (class_), module, priority, deadline, parent, and the
-    requested model_level and effort_level (None: the policy default), these only while the task is embryo or released."""
+    requested model_level and effort_level (None: the policy default) and the model pin (None: no pin; an unknown id is
+    registered), these three only while the task is embryo or released."""
     _actor(actor, WRITERS)
     bad = [k for k in fields if k not in EDITABLE]
     if bad:
@@ -315,15 +344,18 @@ def edit_task(conn, task_id, actor, **fields):
         _fields(conn, new)
         new["text_hash"] = text_hash(new["title"], new["description"])
         cols = [c for c in new if c not in ("task_id", "project_id") and new[c] != row[c]]
-        if any(c in LEVELS for c in cols) and (now := _state(conn, task_id)) not in LEVELS_CHANGE:
-            raise Refused(f"{task_id}: its levels may change only while it is {' or '.join(LEVELS_CHANGE)}, not {now}")
+        if any(c in REQUEST for c in cols) and (now := _state(conn, task_id)) not in LEVELS_CHANGE:
+            raise Refused(f"{task_id}: its levels may change only while it is {' or '.join(LEVELS_CHANGE)}, not {now}"
+                          " (its model pin too)")
+        if "model" in cols:
+            _model(conn, new["model"], register=True)
         if cols:
             conn.execute(f"UPDATE task SET {', '.join(c + '=?' for c in cols)} WHERE task_id=?", [new[c] for c in cols] + [task_id])
         return cols
 
     cols = _write(conn, work)
     log.info("%s edited by %s: %s", task_id, actor,
-             ", ".join(f"{c} {fields[c]}" if c in LEVELS else c for c in cols) or "no change")
+             ", ".join(f"{c} {fields[c]}" if c in REQUEST else c for c in cols) or "no change")
     return {"task_id": task_id, "changed": cols}
 
 
@@ -457,7 +489,8 @@ def record_job(conn, task_id, worker, started_at, ended_at, outcome, requests, i
     """Record one Worker run on a task (migration 0002). The attempt is the task's earlier jobs plus one, counted in the
     transaction, unless given (an import). The model id and the levels as run (migration 0004) are required, an essential
     processing metric (owner); only `imported=True`, the one-time import of old runs by the owner or the interactive actor,
-    allows nulls. Append-only: no function updates or deletes a job."""
+    allows nulls. A model id not yet in the table `model` is registered in the same transaction (migration 0005: level null,
+    family from the id). Append-only: no function updates or deletes a job."""
     _actor(actor, WRITERS if imported else WRITERS + (None,))
     if not imported:
         missing = [n for n, v in (("model", model), ("model_level", model_level), ("effort_level", effort_level))
@@ -472,9 +505,9 @@ def record_job(conn, task_id, worker, started_at, ended_at, outcome, requests, i
         _count("attempt", attempt, 1)
     if not isinstance(worker, str) or not worker.strip():
         raise Refused("a job needs the Worker's slot")
-    for name, v in (("model", model), ("detail", detail)):
-        if v is not None and not isinstance(v, str):
-            raise Refused(f"{name} must be text")
+    _model(conn, model)
+    if detail is not None and not isinstance(detail, str):
+        raise Refused("detail must be text")
     if started_at is None or ended_at is None:
         raise Refused("a job needs its start and end times")
     start, end = _stamp(started_at), _stamp(ended_at)
@@ -489,6 +522,7 @@ def record_job(conn, task_id, worker, started_at, ended_at, outcome, requests, i
         job_id = f"{task_id}/{n}"
         if conn.execute("SELECT 1 FROM job WHERE job_id=?", (job_id,)).fetchone():
             raise Refused(f"job {job_id} exists already")
+        _model(conn, model, register=True)
         conn.execute("INSERT INTO job (job_id, task_id, attempt, worker, model, model_level, effort_level, started_at, ended_at,"
                      " outcome, requests, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, detail)"
                      " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -633,6 +667,12 @@ def levels_used(conn, project_id=None, per_type=False, per_day=False):
     return _rows(conn, f"SELECT {cols}, COUNT(*) AS jobs, {sums} FROM job j JOIN task t USING (task_id)"
                        f" WHERE (? IS NULL OR t.project_id=?) GROUP BY {', '.join(keys)} ORDER BY {', '.join(order)}",
                  (project_id, project_id))
+
+
+@_gate
+def models(conn):
+    """The model table (migration 0005), by id."""
+    return _rows(conn, "SELECT id, level, family, retired FROM model ORDER BY id")
 
 
 @_gate

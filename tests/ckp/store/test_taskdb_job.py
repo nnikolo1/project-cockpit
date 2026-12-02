@@ -45,6 +45,7 @@ def test_migration_applies_on_top_of_0001_and_sets_version_2(tmp_path):
 
 
 def test_a_good_row_and_the_nullable_columns(db):
+    db.execute("INSERT INTO model (id, family) VALUES ('claude-opus-5-5', 'opus')")   # job.model references model (0005)
     job(db)
     job(db, job_id="PC-1/2", attempt=2, model="claude-opus-5-5", detail="the reason", requests=0, input_tokens=0,
         output_tokens=0, cache_creation_tokens=0, cache_read_tokens=0)
@@ -86,7 +87,7 @@ def test_the_pair_is_unique_on_its_own(db):
     """With the job_id check dropped (a copy of the table without it), the pair alone still refuses a second attempt 1."""
     job(db)
     sql = db.execute("SELECT sql FROM sqlite_master WHERE name='job'").fetchone()[0]
-    db.execute(sql.replace("CREATE TABLE job", "CREATE TABLE job2").replace("CHECK (job_id = task_id || '/' || attempt)", "CHECK (1)"))
+    db.execute(sql.replace('CREATE TABLE "job"', "CREATE TABLE job2").replace("CHECK (job_id = task_id || '/' || attempt)", "CHECK (1)"))
     db.execute("INSERT INTO job2 SELECT * FROM job")
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
         db.execute("INSERT INTO job2 SELECT 'other', task_id, attempt, worker, model, started_at, ended_at, outcome, requests,"

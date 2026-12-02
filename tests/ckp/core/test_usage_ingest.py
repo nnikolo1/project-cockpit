@@ -60,6 +60,14 @@ def test_dry_run_changes_nothing(db):
     assert [j["job_id"] for j in plan["jobs_to_add"]] == ["PC-1/1"] and plan["readings_to_add"] == {"statusline": 1}
 
 
+def test_an_unknown_model_is_listed_then_registered_with_the_job(db):
+    plan = run(db, PLOG, USAGE)
+    assert plan["models_to_register"] == ["m2"] and W.models(db)["data"] == []
+    run(db, PLOG, USAGE, apply=True)
+    assert W.models(db)["data"] == [{"id": "m2", "level": None, "family": "unknown", "retired": 0}]
+    assert run(db, PLOG, USAGE)["models_to_register"] == []
+
+
 def test_run_summed_from_its_window_only(db):
     plan = run(db, PLOG, USAGE, apply=True)
     assert plan["runs_found"] == 1
