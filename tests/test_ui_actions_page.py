@@ -147,6 +147,21 @@ def test_dispatcher_settings_form_posts_every_row():
     posted("await __submit('settings',null,%s);" % json.dumps(f), body(action="settings", **f), "no-activity limit must be at least 10 minutes")
 
 
+@pytest.mark.ui_action("form:setting", "form:setting/refused")
+def test_setting_form_posts_its_key_and_value():
+    posted("await __submit('setting',null,{value:'5'},{key:'quota_interval_minutes'});",
+           body(action="setting", key="quota_interval_minutes", value="5"), "quota_interval_minutes: 61 is above the maximum 60")
+
+
+def test_setting_form_is_built_from_the_definition_entry():
+    fl = dict(key="quota_interval_minutes", label="quota reading interval", description="minutes between two readings", unit="minutes",
+              minimum=1, maximum=60, default=3, value=4, error=None)
+    html = run("return settingForm(%s,false);" % json.dumps(fl))
+    assert 'data-form="setting" data-key="quota_interval_minutes"' in html and "quota reading interval (minutes)" in html
+    assert 'min="1" max="60" value="4"' in html and "At least 1. Most 60. Default 3." in html and "Save" in html
+    assert "Save" not in run("return settingForm(%s,true);" % json.dumps(fl))
+
+
 @pytest.mark.ui_action("form:cardsettings", "form:cardsettings/refused")
 def test_card_settings_form_reads_the_thresholds_as_numbers():
     setup = "CSET={values:{churn_colour:'size',quality_thresholds:{coverage:{direction:'high',ok:80,warn:60}}}};"

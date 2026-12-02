@@ -37,6 +37,10 @@
    "target": "ckp/api/actions",
    "basis": "page or form action that leads to a server change: its API function is the server action it posts (ckp/server/actions)"
   },
+  "action:form:setting": {
+   "target": "ckp/api/actions",
+   "basis": "page or form action that leads to a server change: its API function is the server action it posts (ckp/server/actions)"
+  },
   "action:form:settings": {
    "target": "ckp/api/actions",
    "basis": "page or form action that leads to a server change: its API function is the server action it posts (ckp/server/actions)"
@@ -252,6 +256,10 @@
   "action:server:release": {
    "target": "ckp/api/actions",
    "basis": "state-changing server action (spec: the endpoint and the command call the same function); handler thin, the effect in ckp/core"
+  },
+  "action:server:setting": {
+   "target": "ckp/api/actions",
+   "basis": "state-changing server action (spec: the endpoint and the command call the same function): one setting of the settings module through ckp.settings.set, the function of `ckp settings set` (ADR 0024)"
   },
   "action:server:settings": {
    "target": "ckp/api/actions",
