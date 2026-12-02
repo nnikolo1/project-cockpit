@@ -72,7 +72,7 @@ A deployment to production is a task of type `deployment`. It is never assigned 
 
 ## A change to the ERM includes its readers and writers (owner, 2026-12-02, constitutional amendment)
 
-A change to the ERM is not done until the code that reads and writes the changed tables is changed too (owner, 2026-12-02).
+A change to the ERM is not done until the code that reads and writes the changed tables is changed too and is in production; a migration task is filed together with the tasks for its readers and writers, and none is reported complete before the whole set is live (owner, 2026-12-02).
 
 ## Questions and requests for permission are clearly marked (owner, 2026-12-02, constitutional rule; all projects at all times)
 
