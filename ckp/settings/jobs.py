@@ -253,3 +253,77 @@ def check(*, config=None, adapter=None):
     r = service.check(config=config)
     problems = r["data"]["problems"] + job_problems(config=config, adapter=adapter)
     return service._result(not problems, dict(r["data"], problems=problems), None if not problems else f"{len(problems)} problem(s)")
+
+
+# --- the one-shot job of the cut-over (PC-200): `ckp cutover schedule`, with the same backup, reload, check and record as `apply` ---
+
+CUTOVER = "cutover"
+
+
+def schedule_cutover(at, plan, apply=False, *, cancel=False, env=None, job_file=None, adapter=None, action_log=None, now=None,
+                     cockpit_dir=None, python=None, log_file=None, by=None):
+    """Render the one-shot job that runs `ckp cutover apply --plan PLAN --scheduled` at `at` (an aware datetime) and, with `apply`,
+    install and load it (the old file kept as <file>.bak-<date>; a failed load puts the old file back). `cancel`: unload and remove it.
+    One line in the action log per applied call. A Result like `apply`'s."""
+    from ckp.queue import launchd
+    adapter = adapter or default_adapter()
+    env = _env(env)
+    label = launchd.cutover_label(env)
+    f = pathlib.Path(job_file or pathlib.Path(adapter.agents_dir()) / f"{label}.plist")
+    try:
+        old_bytes = f.read_bytes() if f.exists() else None
+        old = _read_job(f) if old_bytes is not None else None
+        if cancel:
+            new = None
+        else:
+            if at is None or plan is None:
+                raise ValueError("schedule needs --at DATETIME and --plan FILE (or --cancel)")
+            cockpit_dir = cockpit_dir or (old or {}).get("WorkingDirectory")
+            if not cockpit_dir:
+                raise ValueError("no installed cut-over job to take the code folder from: give --cockpit-dir (production: the release link)")
+            cockpit_dir = os.path.abspath(os.path.expanduser(cockpit_dir))
+            if env == launchd.PRODUCTION and launchd.in_working_clone(cockpit_dir):
+                raise ValueError(f"production must start from a release folder, not from the working clone {cockpit_dir}")
+            python = python or ((old or {}).get("ProgramArguments") or [None])[0] or shutil.which("python3") or sys.executable
+            log_file = log_file or (old or {}).get("StandardOutPath") or str(layout.home() / "cutover" / "scheduled.log")
+            new = launchd.cutover_plist(os.path.abspath(os.path.expanduser(str(plan))), at, log_file, cockpit_dir, python, env)
+    except (OSError, ValueError) as e:
+        return service._result(False, dict(job=CUTOVER, file=str(f), label=label), f"the cut-over job was not rendered ({e})")
+    diff = "".join(difflib.unified_diff(_text(old).splitlines(True), _text(new).splitlines(True), f"{f} (installed)", f"{f} (rendered)"))
+    data = dict(job=CUTOVER, file=str(f), label=label, installed=old is not None, diff=diff, before=old, after=new, applied=False)
+    if not apply:
+        return service._result(True, data)
+    now = now or dt.datetime.now(dt.timezone.utc)
+    action_log = action_log or service.default_action_log("global", None)
+    if not action_log:
+        return service._result(False, data, "no action log to record the change in: register a project or pass --action-log")
+    before, after = _changes(old, new or {})
+    rec = dict(job=CUTOVER, label=label, file=str(f), before=before, after=after, by=by)
+    if cancel:
+        ok, detail = _call(adapter.unload, label)
+        if ok:
+            f.unlink(missing_ok=True)
+        data.update(applied=True, removed=ok, detail=detail)
+        _record(action_log, now, **rec, outcome="ok" if ok else "failed", detail=detail)
+        return service._result(ok, data, None if ok else f"the cut-over job was not unloaded ({detail})")
+    try:
+        backup = _backup(f, now) if old is not None else None
+        io.atomic_write_text(f, _text(new), mode=0o600)
+    except OSError as e:
+        return service._result(False, data, f"the cut-over job {f} was not written ({e})")
+    ok, detail = _call(adapter.reload, label, f)
+    loaded = ok and _loaded(adapter, label)
+    data.update(applied=True, backup=str(backup) if backup else None, loaded=loaded, detail=detail)
+    if loaded:
+        _record(action_log, now, **rec, backup=data["backup"], outcome="ok", detail=detail)
+        return service._result(True, data)
+    if old_bytes is None:
+        f.unlink(missing_ok=True)
+    else:
+        io.atomic_write_text(f, old_bytes.decode(), mode=0o600)
+        _call(adapter.reload, label, f)
+        backup.unlink(missing_ok=True)
+    data["backup"] = None
+    err = f"the cut-over job {label} was not loaded ({detail}); " + ("its old file is back" if old_bytes else "nothing is installed")
+    _record(action_log, now, **rec, outcome="failed", detail=err)
+    return service._result(False, data, err)

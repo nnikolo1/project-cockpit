@@ -20,6 +20,9 @@
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
     ckp jobs apply quota|token-inputs [--apply] [--cockpit-dir D --python P --projects-file F --action-log F]   (PC-175)
     ckp usage ingest --db F [--data-root DIR] [--plog F ...] [--usage F ...] [--quota F ...] [--apply]   (PC-183)
+    ckp cutover plan --db F [--projects P ...] [--release TAG] [--default-type T ...] [--out F] [--apply]   (PC-200)
+    ckp cutover approve --plan F --digest D | rehearse --plan F [--folder D] | apply --plan F [--scheduled --at T] | rollback
+    ckp cutover schedule --at DATETIME --plan F [--cockpit-dir D] | schedule --cancel   (each a dry run unless --apply)
 
 `jobs apply` renders one job from the settings and, with `--apply`, installs and reloads it (ckp/settings/jobs.py); without, a dry run.
 `deploy`, `queue proxy restart` and `queue image rebuild` are dry runs unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
@@ -434,6 +437,85 @@ def _usage_parser(sub):
     p.set_defaults(func=cmd_usage_ingest)
 
 
+# --- ckp cutover (PC-200): ckp/core/cutover.py over the live adapter ckp/adapters/cutover.py ---
+def cmd_cutover(a, ad=None, launchctl=None):
+    from ckp.adapters import cutover as live
+    from ckp.core import cutover
+    if a.sub == "schedule":
+        from ckp.settings import jobs
+        try:
+            at = dt.datetime.fromisoformat(a.at).astimezone() if a.at else None
+        except ValueError:
+            return _out({"ok": False, "error": f"--at {a.at!r} is not an ISO date and time", "data": None})
+        return _out(jobs.schedule_cutover(at, a.plan, a.apply, cancel=a.cancel, adapter=launchctl, action_log=a.action_log,
+                                          cockpit_dir=a.cockpit_dir, python=a.python, by=a.by))
+    by, ref = getattr(a, "by", None), getattr(a, "ref", None)
+    if a.sub == "apply" and ad is None:   # the writes of the night are the approved plan's actor's
+        body = store_io.read_json(a.plan, {})
+        by, ref = (body.get("plan") or {}).get("by"), (body.get("plan") or {}).get("ref")
+    ad = ad or live.Live(by=by or "owner", ref=ref, action_log=a.action_log)
+    if a.sub == "plan":
+        defaults = {"type": a.default_type, "class": a.default_class, "priority": a.default_priority}
+        release = {"project": a.release_project, "tag": a.release} if a.release else None
+        return _out(cutover.plan(ad, a.out, a.apply, names=a.projects or None, db=a.db, by=a.by, ref=a.ref, defaults=defaults,
+                                 release=release))
+    if a.sub == "approve":
+        return _out(cutover.approve(ad, a.plan, a.digest, a.by, a.ref, a.apply))
+    if a.sub == "rehearse":
+        folder = a.folder or str(pathlib.Path(ad.folder()) / f"rehearsal-{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%SZ}")
+        return _out(cutover.rehearse(ad, a.plan, folder, a.apply))
+    if a.sub == "apply":
+        return _out(cutover.apply(ad, a.plan, a.apply, a.scheduled, a.at, a.drain_minutes))
+    return _out(cutover.rollback(ad, a.projects or None, a.apply))
+
+
+def _cutover_parser(sub):
+    cs = sub.add_parser("cutover", help="the cut-over of the tasks to the workflow database (each a dry run unless --apply)").add_subparsers(
+        dest="sub", required=True)
+
+    def common(p, by=True):
+        p.add_argument("--apply", action="store_true")
+        p.add_argument("--action-log", help="the action log (default: as for `ckp settings set`)")
+        if by:
+            p.add_argument("--by", choices=("owner", "interactive"), default="owner")
+            p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction")
+        p.set_defaults(func=cmd_cutover)
+    p = cs.add_parser("plan", help="the import plan, the usage-ingest plan and the checks for every project; --apply writes the plan file")
+    p.add_argument("--projects", nargs="*", help="the projects (default: every registered one)")
+    p.add_argument("--db", required=True, help="the workflow database file the cut-over writes")
+    p.add_argument("--out", help="the plan file (default: <home>/cutover/plan-<time>.json)")
+    p.add_argument("--release", help="the release tag that carries the consumers of task_store (checked at go/no-go)")
+    p.add_argument("--release-project", default="project-cockpit", help="the project whose live release is checked")
+    p.add_argument("--default-type")
+    p.add_argument("--default-class", choices=("must", "nice"))
+    p.add_argument("--default-priority", type=int, choices=(1, 2, 3))
+    common(p)
+    p = cs.add_parser("approve", help="the owner's approval of a plan by its digest (<plan>.approved)")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--digest", required=True)
+    common(p)
+    p = cs.add_parser("rehearse", help="the whole cut-over against a copy of the live data in a throwaway folder")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--folder", help="the throwaway folder (default: <home>/cutover/rehearsal-<time>)")
+    common(p, by=False)
+    p = cs.add_parser("apply", help="the cut-over of an approved plan; without --apply the go/no-go only")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--scheduled", action="store_true", help="the run of the scheduled job: only within hours after --at")
+    p.add_argument("--at", help="with --scheduled: the time the job was scheduled for")
+    p.add_argument("--drain-minutes", type=int, default=60, help="how long to wait for the running Workers")
+    common(p, by=False)
+    p = cs.add_parser("rollback", help="task_store back to github for every project, the freeze lifted; the database is kept")
+    p.add_argument("--projects", nargs="*")
+    common(p)
+    p = cs.add_parser("schedule", help="a one-shot launchd job that runs `cutover apply --scheduled` at --at; --cancel removes it")
+    p.add_argument("--at", help="the local date and time, ISO (2026-12-03T02:00)")
+    p.add_argument("--plan")
+    p.add_argument("--cancel", action="store_true")
+    p.add_argument("--cockpit-dir", help="the code folder the job starts from (production: the release link)")
+    p.add_argument("--python")
+    common(p)
+
+
 # --- ckp task (PC-140 slice 2, part B) ---
 def _task_project(a):
     """The project record of the task commands: from the registry when it has `a.project`, else from --repo/--short."""
@@ -676,6 +758,7 @@ def build_parser():
     _queue_parser(sub)
     _jobs_parser(sub)
     _usage_parser(sub)
+    _cutover_parser(sub)
     return p
 
 

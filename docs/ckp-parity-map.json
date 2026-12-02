@@ -373,6 +373,30 @@
    "target": "ckp usage ingest",
    "basis": "already on the new structure (PC-183)"
   },
+  "command:ckp cutover plan": {
+   "target": "ckp cutover plan",
+   "basis": "already on the new structure (PC-200)"
+  },
+  "command:ckp cutover approve": {
+   "target": "ckp cutover approve",
+   "basis": "already on the new structure (PC-200)"
+  },
+  "command:ckp cutover rehearse": {
+   "target": "ckp cutover rehearse",
+   "basis": "already on the new structure (PC-200)"
+  },
+  "command:ckp cutover apply": {
+   "target": "ckp cutover apply",
+   "basis": "already on the new structure (PC-200)"
+  },
+  "command:ckp cutover rollback": {
+   "target": "ckp cutover rollback",
+   "basis": "already on the new structure (PC-200)"
+  },
+  "command:ckp cutover schedule": {
+   "target": "ckp cutover schedule",
+   "basis": "already on the new structure (PC-200)"
+  },
   "command:ckp task cancel": {
    "target": "ckp task cancel",
    "basis": "already on the new structure"
