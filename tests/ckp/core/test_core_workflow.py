@@ -361,3 +361,20 @@ def test_a_database_error_is_a_result_not_a_traceback(db, monkeypatch):
     r = W.move(db, t, "released", "owner")
     assert r["ok"] is False and "database" in r["error"]
     assert len(W.history(db, t)["data"]) == 1 and not db.in_transaction
+
+
+# --- add_project and the creation detail (PC-182, the import)
+
+def test_add_project_same_row_is_no_change_a_different_one_is_refused(db):
+    r = W.add_project(db, "AB", "abc", "owner/abc", "interactive")
+    assert r["ok"] and r["data"]["added"] is True
+    assert W.add_project(db, "AB", "abc", "owner/abc", "owner")["data"]["added"] is False
+    refused(db, W.add_project, "AB", "abd", "owner/abc", "owner", match="exists already")
+    refused(db, W.add_project, "CD", "cd", "owner/cd", None, match="may not")
+    refused(db, W.add_project, "CD", "", "owner/cd", "owner", match="needs its name")
+
+
+def test_file_task_takes_the_detail_of_its_creation(db):
+    t = file(db, detail="imported from owner/cockpit#4 (legacy created 2026-11-04T08:00:00Z)")
+    assert W.history(db, t)["data"][0]["detail"].startswith("imported from")
+    refused(db, W.file_task, "PC", "t", "d", "feature", "must", 2, "owner", detail=3, match="detail must be text")
