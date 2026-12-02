@@ -13,7 +13,7 @@ Rule applied (constitution, "A table needs a business case"): each table says wh
 | `task.parent_id` | nullable foreign key to `task` | ERM v8 (F-1240) |
 | `task.title`, `task.description` | separate columns | ERM v8 |
 | `task.type` | foreign key to the lookup `task_type`; `question` is never assigned to a Worker | F-1233, F-1235 |
-| `task.class` | must or nice | ERM v8 (in question, see C) |
+| ~~`task.class`~~ | dropped: nothing but the gate read it | F-1555 |
 | `task.module` | text, no foreign key ("module is hard to define") | ERM v8 |
 | `task.priority`, `task.deadline` | priority 1 to 3; a deadline | ERM v8 |
 | `task_dependency` | `blocks` and `related` between two tasks (`related` in question, see C) | ERM v8 |
@@ -43,7 +43,7 @@ Rule applied (constitution, "A table needs a business case"): each table says wh
 
 ## C. Open (each needs one answer from the Owner)
 
-1. **`task.class`** (must or nice): nothing but the gate reads it. Keep, with a named reader, or drop?
+1. ~~`task.class`~~: **decided, dropped** (F-1555).
 2. **`task_dependency.type = related`**: nothing reads it. Keep, with a named reader, or drop?
 3. ~~The shape of the model table~~: **decided** (F-1550): `effort_level` is a separate lookup table, accepted by the owner "even though not all model versions support all effort levels"; there is no matrix table. See A.
 4. **`task_type` rows**: the set as above, `doc` or `documentation`, and whether a `decision` type is needed.
