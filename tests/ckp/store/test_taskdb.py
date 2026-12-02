@@ -38,14 +38,14 @@ def state(conn, task_id="PC-1"):
 
 def test_applies_to_an_empty_file_and_sets_the_version(tmp_path):
     conn = taskdb.open_db(tmp_path / "w.db")
-    assert taskdb.version(conn) == len(taskdb.migrations()) == 3
+    assert taskdb.version(conn) == len(taskdb.migrations()) == 4
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
 def test_applying_again_does_nothing(tmp_path):
     taskdb.open_db(tmp_path / "w.db").close()
     conn = taskdb.open_db(tmp_path / "w.db")  # a second run of migration 1 would fail on CREATE TABLE
-    assert taskdb.version(conn) == 3
+    assert taskdb.version(conn) == 4
     assert conn.execute("SELECT count(*) FROM state").fetchone()[0] == 7
 
 

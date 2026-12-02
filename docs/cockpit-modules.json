@@ -74,6 +74,8 @@
   {"path": "tests/ckp/core/test_core_workflow_jobs.py", "module": "persistence/database", "basis": "tests of the gate's job functions: record_job, jobs, usage (PC-169)"},
   {"path": "tests/ckp/store/test_taskdb_quota.py", "module": "persistence/database", "basis": "tests of migration 0003, the quota_reading table and the task type deployment (PC-171)"},
   {"path": "tests/ckp/core/test_core_workflow_quota.py", "module": "persistence/database", "basis": "tests of the gate's quota functions record_quota and quota_readings, and of the deployment type's exclusion from release and start (PC-171)"},
+  {"path": "tests/ckp/store/test_taskdb_levels.py", "module": "persistence/database", "basis": "tests of migration 0004, the model and effort levels of task and job (PC-191)"},
+  {"path": "tests/ckp/core/test_core_workflow_levels.py", "module": "persistence/database", "basis": "tests of the gate's levels: filing, editing and releasing with levels, record_job's required model and levels, levels_used (PC-191)"},
   {"path": "tests/ckp/core/test_core_workflow_deployment.py", "module": "persistence/database", "basis": "tests of the gate's pending-deployment rule: no start while a deployment is released, pending_deployments, blocked_by_deployment (PC-176)"},
   {"path": "ckp/core/usage_ingest.py", "module": "persistence/database", "basis": "`ckp usage ingest`: the Workers' runs and the quota readings from the raw logs into the job and quota_reading tables through the gate (PC-183, ADR 0025)"},
   {"path": "tests/ckp/core/test_usage_ingest.py", "module": "persistence/database", "basis": "tests of ckp/core/usage_ingest.py and `ckp usage ingest` (PC-183)"},

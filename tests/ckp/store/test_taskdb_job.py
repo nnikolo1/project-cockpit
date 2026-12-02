@@ -90,4 +90,4 @@ def test_the_pair_is_unique_on_its_own(db):
     db.execute("INSERT INTO job2 SELECT * FROM job")
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
         db.execute("INSERT INTO job2 SELECT 'other', task_id, attempt, worker, model, started_at, ended_at, outcome, requests,"
-                   " input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, detail FROM job")
+                   " input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, detail, model_level, effort_level FROM job")
