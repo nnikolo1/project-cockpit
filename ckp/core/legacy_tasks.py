@@ -34,7 +34,7 @@ def _record(issue, task, events):
 
 def is_open(record):
     """Whether the issue of a record is open on the hosting service (closed: merged, cancelled and the like)."""
-    return record["state"] == "open"
+    return record.get("state", "open") == "open"   # a record without a state comes from a reader that already left the closed ones out
 
 
 def split_open(records):
