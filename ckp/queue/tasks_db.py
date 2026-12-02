@@ -141,7 +141,8 @@ def _deadline(row, by_id):
 
 def task_store(project, db, config=None):
     """The store of a project's tasks: the setting task_store (the project's file, else the global file, else the default), and github
-    whenever the database file does not exist. A settings file that cannot be read raises: neither store is safe to guess."""
+    whenever the database file does not exist. A settings file that cannot be read raises: neither store is safe to guess. `project` is
+    the Dispatcher's key, the short; the settings service reads the file of the registered project with that short (PC-211)."""
     from ckp.settings import service
     got = service.get("task_store", "project", project, config=config)
     if not got["ok"]:

@@ -8,7 +8,8 @@
     ckp heartbeat run --job J -- COMMAND ...        (runs the command, then pings the job's check: success or fail by its exit code)
     ckp watch [--project P ...]                     (a desktop notification for each missing heartbeat or failed or stale backup)
 
-    ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
+    ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only; P a registered
+                                                    name or short needs no --repo, PC-211)
     ckp task file|release|set ... [--model NAME|none] [--effort low|medium|high|xhigh|max|none]   (PC-205: the request; set and release
                                                     up to WIP; on GitHub the labels model:<name> and effort:<level>, created when lacking)
     ckp task priority ID P1|P2|P3 --project P --by owner|interactive [--ref F-n] [--db FILE] [--apply]   (PC-196, PC-205: up to WIP)
@@ -22,6 +23,7 @@
     ckp queue proxy restart --token-file F [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-174)
     ckp queue image rebuild [--rollback] [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-189)
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
+    ckp settings check --fix --by owner|interactive [--ref F-n] [--apply]   (PC-211: a project file named after a short folded into the name's)
     ckp jobs apply quota|token-inputs [--apply] [--cockpit-dir D --python P --projects-file F --action-log F]   (PC-175)
     ckp usage ingest --db F [--data-root DIR] [--plog F ...] [--usage F ...] [--quota F ...] [--apply]   (PC-183)
     ckp cutover plan --db F [--projects P ...] [--release TAG] [--default-type T ...] [--out F] [--apply]   (PC-200)
@@ -271,6 +273,8 @@ def cmd_settings(a):
     if a.sub == "get":
         return _out(settings.get(a.key, a.scope, a.name))
     if a.sub == "check":
+        if a.fix:
+            return _out(service.fix(a.apply, a.by, a.ref, action_log=a.action_log))
         return _out(settings.check())
     try:
         value = service.parse(a.key, a.value)
@@ -292,8 +296,14 @@ def _settings_parser(sub):
     p.add_argument("--by", required=True, choices=("owner", "interactive"))
     p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction in the feedback log, e.g. F-1262")
     p.add_argument("--action-log", help="the action log the change is written to (default: the viewer's default project's, from its job's --projects file or the registry, see ckp/settings/service.py)")
-    ss.add_parser("check", help="read-only: unknown keys, keys in a wrong scope, stray files, bad secret paths, values out of bounds, "
-                   "an installed job whose interval differs from its setting")
+    p = ss.add_parser("check", help="read-only: unknown keys, keys in a wrong scope, stray files, bad secret paths, values out of bounds, "
+                      "an installed job whose interval differs from its setting, a project file named after a short or no registered project")
+    p.add_argument("--fix", action="store_true", help="fold each project file named after a short into the file of the registered name "
+                   "and remove it (a dry run unless --apply; needs --by)")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--by", choices=("owner", "interactive"))
+    p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction in the feedback log, e.g. F-1262")
+    p.add_argument("--action-log", help="the action log (default: the project's own)")
     for name, p in ss.choices.items():
         if name in ("get", "set"):
             p.add_argument("--scope", choices=("global", "project", "environment"), help="default: the setting's own scope")
@@ -553,15 +563,12 @@ def _models_parser(sub):
 
 # --- ckp task (PC-140 slice 2, part B) ---
 def _task_project(a):
-    """The project record of the task commands: from the registry when it has `a.project`, else from --repo/--short."""
-    try:
-        from ckp.store import registry
-        got = registry.get_project(a.project)
-        rec = got.get("data") if isinstance(got, dict) and "ok" in got else got
-        if rec:
-            return rec
-    except (ImportError, AttributeError):
-        pass
+    """The project record of the task commands: the registered project named `a.project` or whose short it is (PC-211), else from
+    --repo/--short."""
+    from ckp.store import registry
+    rec = registry.find(a.project)
+    if rec and rec.get("repo"):
+        return dict(rec, short=registry.short_of(rec))
     if not a.repo:
         return None
     return {"name": a.project, "repo": a.repo, "short": a.short or a.repo.split("/")[1]}
@@ -693,9 +700,9 @@ def _add_task_parsers(sub):
                        "priority, cancel, close").add_subparsers(dest="sub", required=True)
 
     def common(p, store=False, by=True):
-        p.add_argument("--project", required=True)
+        p.add_argument("--project", required=True, help="the registered name or short; another name needs --repo")
         p.add_argument("--repo", help="OWNER/NAME, when the project is not in the registry")
-        p.add_argument("--short", help="task-id prefix (default: the repository name)")
+        p.add_argument("--short", help="task-id prefix, when the project is not in the registry (default: the repository name)")
         if store:   # PC-198: the store is the project's setting task_store (github or database)
             p.add_argument("--db", help="the workflow database (default: <home>/workflow.db); used when task_store is database")
         if store and by:

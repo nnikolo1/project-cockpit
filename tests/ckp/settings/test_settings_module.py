@@ -256,7 +256,9 @@ def test_secret_path_refuses_a_wrong_mode_a_missing_file_and_a_git_tree(cfg, tmp
 
 # ---------- check ----------
 def test_check_is_clean_on_nothing_and_on_good_files(cfg):
+    from ckp.store import registry
     assert settings.check()["ok"]
+    registry.save([{"name": "alpha", "repo": "own/alpha", "short": "AL"}])   # PC-211: a project file is named after a registered project
     owner_set(cfg, "workers", 3)
     owner_set(cfg, "first", 2, "project", "alpha")
     r = settings.check()

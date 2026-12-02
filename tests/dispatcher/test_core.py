@@ -779,6 +779,32 @@ def test_main_image_default_and_override(tmp_path, monkeypatch):
     assert _main_image(tmp_path, monkeypatch, ["--image", "cockpit-worker:stub"]) == "cockpit-worker:stub"
 
 
+def test_main_needs_no_db_the_workflow_database_is_the_default_when_it_exists(tmp_path, monkeypatch):
+    """PC-211, point 4: the job file passes no --db; the Cockpit's own database file (<home>/workflow.db) is the default once it exists."""
+    from ckp.store import layout, taskdb
+    seen = {}
+
+    class Fake:
+        def __init__(self, *a, db=None, **k):
+            seen["db"] = db
+
+        def fire(self):
+            pass
+
+    monkeypatch.setattr(core, "Dispatcher", Fake)
+    argv = ["--settings", str(tmp_path / "s.json"), "--state", str(tmp_path / "st.json"), "--area", str(tmp_path), "--socket",
+            str(tmp_path / "p.sock"), "--token-file", "t", "--usage-file", "u", "--repo", "o/r", "--repo-dir", str(tmp_path),
+            "--data-dir", str(tmp_path / "data")]
+    core.main(argv)
+    assert seen["db"] is None                                   # no database file: exactly the call before the cut-over
+    layout.workflow_db().parent.mkdir(parents=True, exist_ok=True)
+    taskdb.open_db(layout.workflow_db()).close()
+    core.main(argv)
+    assert seen["db"] == str(layout.workflow_db())
+    core.main([*argv, "--db", str(tmp_path / "other.db")])
+    assert seen["db"] == str(tmp_path / "other.db")
+
+
 def test_transcript_mtime_reads_the_agents_glob():
     seen = []
 

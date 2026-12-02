@@ -5,6 +5,9 @@ A change is made by the owner (`by="owner"`) or by the Interactive Agent on the 
 F-number of that instruction in the assistant's feedback log, stored as given); anything else, a Worker included, is refused. Every change is
 logged with its before and after values to the Cockpit's action log (`actions.jsonl`). A `secret_path` setting holds a path only: its file
 is checked with stat (exists, mode 0600, outside every git working tree) and never opened.
+
+A project's settings are held under its registered name (PC-211): a project scope named by its short (the Dispatcher's key, the
+database's id) reads and writes the file of the registered project with that short; a name the registry does not know is taken as given.
 """
 import builtins
 import datetime as dt
@@ -16,7 +19,7 @@ import re
 import stat
 
 from ckp.settings import definition as D, files
-from ckp.store import io
+from ckp.store import io, registry
 
 log = logging.getLogger("ckp.settings")
 
@@ -127,6 +130,11 @@ def _check_place(key, scope, name):
 
 
 # ---------- the service ----------
+def _named(scope, name):
+    """The name of a scope's file: for the project scope the registered name (by name or by short, PC-211), else the name as given."""
+    return registry.setting_name(name) if scope == "project" and name else name
+
+
 def _value(key, scope, name, config):
     """The effective value: the scope's file, else the global file for a global setting overridden in a narrower scope, else the default."""
     s = D.BY_KEY[key]
@@ -144,6 +152,7 @@ def get(key, scope=None, name=None, *, config=None):
     """The value of a setting in a scope (default: the setting's own scope): the file's value or the default."""
     try:
         scope = scope or (D.BY_KEY[key]["scope"] if key in D.BY_KEY else None)
+        name = _named(scope, name)
         _check_place(key, scope, name)
         v, source = _value(key, scope, name, config)
         return _result(True, dict(key=key, scope=scope, name=name, value=v, source=source))
@@ -154,6 +163,7 @@ def get(key, scope=None, name=None, *, config=None):
 def show(scope, name=None, *, config=None):
     """Every setting a scope may hold, with its value, its default, where the value comes from and its definition's label and group."""
     try:
+        name = _named(scope, name)
         f = files.path(scope, name, config)
         rows = []
         for s in D.SETTINGS:
@@ -234,6 +244,7 @@ def set(key, value, scope=None, name=None, by=None, ref=None, *, config=None, ac
         if by == "interactive" and not (isinstance(ref, str) and _REF.match(ref)):
             raise ValueError("an interactive change needs --ref, the F-number of the owner's instruction (for example F-1262)")
         scope = scope or (D.BY_KEY[key]["scope"] if key in D.BY_KEY else None)
+        name = _named(scope, name)
         _check_place(key, scope, name)
         if p := problem(key, value):
             raise ValueError(p)
@@ -268,12 +279,29 @@ def set(key, value, scope=None, name=None, by=None, ref=None, *, config=None, ac
     return _result(True, dict(key=key, scope=scope, name=name, before=before, after=value, file=str(f), action_log=str(log_file)))
 
 
+def _misnamed(found):
+    """The project files not named after a registered name -> ([(file, the registered project whose short names it)], [the files named
+    after no registered project])."""
+    names = {r.get("name") for r in registry.load()}
+    shorts, unknown = [], []
+    for scope, name, f in found:
+        if scope == "project" and name not in names:
+            owner = registry.find(name)
+            (shorts.append((f, owner)) if owner else unknown.append(f))
+    return shorts, unknown
+
+
 def check(*, config=None):
     """Read-only: the problems of the settings files as sentences: a file outside the layout, an unreadable file, an unknown key, a key
     in a scope its definition does not allow (so held in two scopes, or in the wrong one), an invalid value (wrong type, out of bounds),
-    a secret path that is missing, has the wrong mode or lies in a git working tree."""
+    a secret path that is missing, has the wrong mode or lies in a git working tree, a project file named after a short or after no
+    registered project (PC-211: a project's settings are read under its registered name only)."""
     found, stray = files.scan(config)
     problems = [f"{p} is not in the settings layout" for p in stray]
+    shorts, unknown = _misnamed(found)
+    problems += [f"{f}: named after the short {f.stem} of the project {o['name']}, whose settings are read under its name only; "
+                 "`ckp settings check --fix` moves them there and removes this file" for f, o in shorts]
+    problems += [f"{f}: named after neither the name nor the short of a registered project" for f in unknown]
     held = {}
     for scope, name, f in found:
         try:
@@ -296,3 +324,50 @@ def check(*, config=None):
             problems.append(f"{key} is held in the scopes {', '.join(sorted(builtins.set(scopes)))}; the definition does not allow it to be overridden")
     log.info("settings check: %d file(s), %d problem(s)", len(found), len(problems))
     return _result(not problems, dict(files=[str(f) for _, _, f in found], problems=problems), None if not problems else f"{len(problems)} problem(s)")
+
+
+def fix(apply=False, by=None, ref=None, *, config=None, action_log=None, now=None):
+    """The fix-up of `check` (PC-211): a project file named after a registered project's short is folded into the file of its registered
+    name, the one every reader reads, and removed: the keys the name's file lacks move there; a key both hold keeps the name's value (the
+    short's is listed as dropped). A dry run unless `apply`; by the owner or the Interactive Agent on instruction, as `set`; one line per
+    folded file in the project's action log (default `default_action_log`) with its before and after. A file named after no registered
+    project is left to the owner (`check` reports it)."""
+    if by not in BY:
+        return _result(False, error=f"a settings file is folded by the owner or by the interactive agent on instruction, not by {by!r}")
+    if by == "interactive" and not (isinstance(ref, str) and _REF.match(ref)):
+        return _result(False, error="an interactive change needs --ref, the F-number of the owner's instruction (for example F-1262)")
+    shorts, _ = _misnamed(files.scan(config)[0])
+    folds, problems = [], []
+    for f, owner in shorts:
+        into = files.path("project", owner["name"], config)
+        try:
+            old, have = files.read(f), files.read(into)
+        except files.Unreadable as e:
+            problems.append(f"{e}; {f} is not folded")
+            continue
+        moved = {k: v for k, v in old.items() if k not in have}
+        folds.append(dict(file=str(f), into=str(into), project=owner["name"], moved=moved,
+                          dropped={k: v for k, v in old.items() if k in have and have[k] != v},
+                          before={f.name: old, into.name: have}, after={into.name: {**have, **moved}}))
+    done = []
+    for x in folds if apply else ():
+        f, into = pathlib.Path(x["file"]), pathlib.Path(x["into"])
+        texts = {f: io.read_text(f), into: io.read_text(into)}
+        log_file = action_log or default_action_log("project", x["project"])
+        try:
+            if not log_file:
+                raise OSError("no action log to record the change in: pass the log's path")
+            if x["moved"]:
+                files.write(into, x["after"][into.name])
+            f.unlink()
+            _append_log(log_file, dict(t=(now or dt.datetime.now(dt.timezone.utc)).isoformat(timespec="seconds"), source="settings",
+                                       action="settings.fix", file=x["file"], into=x["into"], before=x["before"], after=x["after"],
+                                       dropped=x["dropped"], by=BY[by], ref=ref if by == "interactive" else None, outcome="ok"))
+        except OSError as e:
+            for p, text in texts.items():
+                (io.atomic_write_text(p, text, mode=0o600) if text is not None else p.unlink(missing_ok=True))
+            problems.append(f"{f} not folded into {into} ({e}); nothing changed")
+            continue
+        done.append(x)
+        log.info("settings file %s folded into %s: moved %s, dropped %s", f, into, sorted(x["moved"]), sorted(x["dropped"]))
+    return _result(not problems, dict(applied=bool(apply), folds=done if apply else folds, problems=problems), "; ".join(problems) or None)

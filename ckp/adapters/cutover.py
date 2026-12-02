@@ -1,13 +1,18 @@
 """The live adapter of `ckp cutover` (PC-200, ckp/core/cutover.py): the one place that knows where the cut-over's facts and effects are.
 
-- the projects: the registry (`name`, `short`, `repo`); the legacy tasks: ckp/core/legacy_tasks.py through the injected `run` (read-only);
-- `task_store` (PC-197): the project setting, through the settings service (`by`, `ref`: the owner, or the IA on the owner's instruction);
+- the projects: the registry (`name`, `short`, `repo`); the legacy tasks: ckp/core/legacy_tasks.py through the injected `run` (read-only;
+  one read of every issue gives the open ones and the highest number, open or closed);
+- `task_store` (PC-197) and `first`: project settings under the registered name, through the settings service (`by`, `ref`: the owner,
+  or the IA on the owner's instruction);
 - the freeze: the Dispatcher's switch `enabled` in the queue's settings file (the drain: a firing starts no new Worker while it is false;
-  the running Workers finish), its old value put back when the freeze is lifted; the running Workers: the Dispatcher's state file;
+  the running Workers finish), its old value put back when the freeze is lifted; the running Workers: the Dispatcher's state file; the
+  same file holds the Dispatcher's project keys the cut-over maps;
 - the go/no-go facts: the open heartbeat and backup problems and the backup job's last run (ckp/core/monitor.py), the live release;
-- the probes: the released set of the database as the task source reads it (`workflow.list_tasks`), and the firing check: the setting
-  reads `database` and the database answers. The consumers' own sources (cut-over 1 to 3) plug in here.
-`Sandbox` is the same over copies in a throwaway folder (the rehearsal): the database and the settings are copied, nothing live is written.
+- the probes: the released set of the database as the task source reads it (`workflow.list_tasks`), and the firing check through the
+  consumers' own readers and keys: the commands resolve the project by its short and read `database`, the Dispatcher lists it under its
+  short and its source reads `database` under that key, the database answers for it.
+`Sandbox` is the same over copies in a throwaway folder (the rehearsal): the database, the settings and the Dispatcher's settings file are
+copied, nothing live is written.
 """
 import datetime as dt
 import logging
@@ -33,10 +38,11 @@ class Live:
         self.run, self.home, self.config = run, home, config
         self.queue = layout.queue(queue_root or layout.QUEUE_ROOT)
         self.by, self.ref, self.action_log = by, ref, action_log
+        self._highest = {}
 
     def projects(self, names=None):
         recs = [r for r in registry.load(self.home) if r.get("name") and r.get("repo")]
-        recs = [dict(r, short=r.get("short") or r["repo"].split("/")[1]) for r in recs]
+        recs = [dict(r, short=registry.short_of(r)) for r in recs]
         if names:
             unknown = sorted(set(names) - {r["name"] for r in recs} - {r["short"] for r in recs})
             if unknown:
@@ -46,24 +52,47 @@ class Live:
 
     def legacy(self, project):
         try:
-            return legacy_tasks.read_legacy(project, run=self.run)
+            recs = legacy_tasks.read_legacy(project, run=self.run, open_only=False)
         except legacy_tasks.LegacyReadError as e:
             raise C.Abort(str(e)) from e
+        self._highest[project["repo"]] = max((r["number"] for r in recs), default=0)
+        return legacy_tasks.split_open(recs)[0]
+
+    def highest(self, project):
+        """The highest issue number of the project, open or closed, as of the last legacy read (a read when there was none)."""
+        if project["repo"] not in self._highest:
+            self.legacy(project)
+        return self._highest[project["repo"]]
 
     def logs(self):
         def texts(path):
             return [(str(path), io.read_text(path))]
         return texts(self.queue["plog"]), texts(self.queue["usage"]), texts(self.queue["quota"])
 
-    def get_store(self, pid):
-        r = service.get(KEY, "project", pid, config=self.config)
+    def _get(self, key, name):
+        r = service.get(key, "project", name, config=self.config)
         return r["data"]["value"] if r["ok"] else None
 
-    def set_store(self, pid, value):
-        return service.set(KEY, value, "project", pid, self.by, self.ref, config=self.config, action_log=self._log())
+    def _set(self, key, name, value):
+        return service.set(key, value, "project", name, self.by, self.ref, config=self.config, action_log=self._log())
+
+    def get_store(self, name):
+        return self._get(KEY, name)
+
+    def set_store(self, name, value):
+        return self._set(KEY, name, value)
+
+    def get_first(self, name):
+        return self._get("first", name)
+
+    def set_first(self, name, value):
+        return self._set("first", name, value)
+
+    def dispatcher_settings(self):
+        return self.queue["settings"]
 
     def freeze(self):
-        f = self.queue["settings"]
+        f = self.dispatcher_settings()
         data = io.read_json(f, {})
         data = data if isinstance(data, dict) else {}
         before = {"file": str(f), "had": "enabled" in data, "enabled": data.get("enabled")}
@@ -111,11 +140,25 @@ class Live:
         ids = [t["task_id"] for t in r["data"]] if r["ok"] else [f"error: {r['error']}"]
         return {"task source": ids, "task list": ids}
 
-    def fire(self, db, pid):
-        if self.get_store(pid) != C.DATABASE:
-            return False, f"the setting {KEY} of {pid} does not read database"
-        if not pathlib.Path(db).is_file():
-            return False, f"no database at {db}: the consumers fall back to github"
+    def fire(self, db, project):
+        """The consumers' own readers with their own keys (PC-211): the commands' (`--project <short>`), the Dispatcher's (its listed key)."""
+        from ckp.core import task_store
+        from ckp.queue import tasks_db
+        name, pid = project["name"], project["short"]
+        rec = registry.find(pid)   # as `ckp task --project <short>` finds it (ckp/cli.py, _task_project)
+        if not rec or rec.get("name") != name:
+            return False, f"the commands do not resolve {pid} to the registered project {name}"
+        if task_store.setting(rec, config=self.config) != C.DATABASE:
+            return False, f"the commands read the setting {KEY} of {name} as github"
+        listed = io.read_json(self.dispatcher_settings(), {})
+        listed = listed.get("projects") if isinstance(listed, dict) else None
+        if isinstance(listed, list) and name != pid and name in {e.get("short") for e in listed if isinstance(e, dict)}:
+            return False, f"the Dispatcher lists {name} under its name, not under its short {pid}"
+        try:
+            if tasks_db.task_store(pid, db, self.config) != C.DATABASE:
+                return False, f"the Dispatcher's source reads the setting {KEY} of {pid} as github or finds no database at {db}"
+        except ValueError as e:
+            return False, str(e)
         try:
             conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
             try:
@@ -146,8 +189,8 @@ class Live:
 
 
 class Sandbox(Live):
-    """The live adapter over copies in `folder`: the database file and the settings folder are copied there; the freeze and the
-    notices are the folder's; the legacy store and the logs are only read."""
+    """The live adapter over copies in `folder`: the database file, the settings folder and the Dispatcher's settings file are copied
+    there; the freeze and the notices are the folder's; the registry, the legacy store and the logs are only read."""
 
     def __init__(self, live, folder, db):
         folder = pathlib.Path(folder)
@@ -165,11 +208,17 @@ class Sandbox(Live):
             finally:
                 s.close()
                 d.close()
-        super().__init__(live.run, None, config, live.queue["dir"], live.by, live.ref, folder / "actions.jsonl")
+        self._settings = folder / "dispatcher-settings.json"
+        if pathlib.Path(live.dispatcher_settings()).is_file() and not self._settings.exists():
+            shutil.copy(live.dispatcher_settings(), self._settings)
+        super().__init__(live.run, live.home, config, live.queue["dir"], live.by, live.ref, folder / "actions.jsonl")
         self.box = folder
 
     def db(self):
         return self._db
+
+    def dispatcher_settings(self):
+        return self._settings
 
     def freeze(self):
         return None
