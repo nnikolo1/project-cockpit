@@ -12,6 +12,8 @@
     ckp task file|release|set ... [--model NAME|none] [--effort low|medium|high|xhigh|max|none]   (PC-205: the request; set and release
                                                     up to WIP; on GitHub the labels model:<name> and effort:<level>, created when lacking)
     ckp task priority ID P1|P2|P3 --project P --by owner|interactive [--ref F-n] [--db FILE] [--apply]   (PC-196, PC-205: up to WIP)
+    ckp task merged ID --project P [--ref-commit SHA] --by owner|interactive [--ref F-n] [--db FILE] [--apply]   (PC-212: unmerged
+                                                    to merged, then `ckp task close`; on GitHub the label swap)
     ckp task ... [--db FILE --by owner|interactive [--ref F-n]]   (PC-198: the store is the project setting task_store, github or
                                                     database; under database every write goes through the gate as --by)
     ckp task file ... [--priority N] [--blocked-by ID ...]   (database store only; no class: must and nice are refused)
@@ -567,7 +569,8 @@ def _task_project(a):
     return {"name": a.project, "repo": a.repo, "short": a.short or a.repo.split("/")[1]}
 
 
-WRITES = ("file_task", "comment", "release_task", "set_levels", "set_priority", "cancel_task", "close_task")   # under `database`: --by is required
+WRITES = ("file_task", "comment", "release_task", "set_levels", "set_priority", "cancel_task", "close_task",
+          "mark_merged")   # under `database`: --by is required
 
 
 def _task_cmd(a, name, *args, run=None, db_only=None, **kw):
@@ -652,6 +655,11 @@ def cmd_task_close(a, run=None):
     return _task_cmd(a, "close_task", a.id, a.apply, run=run)
 
 
+def cmd_task_merged(a, run=None):
+    """PC-212: record the merge of an unmerged task (a dry run unless --apply); `close` follows."""
+    return _task_cmd(a, "mark_merged", a.id, a.apply, ref_commit=a.ref_commit, run=run)
+
+
 def cmd_task_export_legacy(a, run=None):
     """PC-163: the existing tasks as plain records (JSON) to --out or standard output; the counts per stage on standard error. Read-only."""
     proj = _task_project(a)
@@ -690,7 +698,7 @@ def level_options(p):
 
 def _add_task_parsers(sub):
     t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, set (the model and effort), "
-                       "priority, cancel, close").add_subparsers(dest="sub", required=True)
+                       "priority, cancel, close, merged").add_subparsers(dest="sub", required=True)
 
     def common(p, store=False, by=True):
         p.add_argument("--project", required=True)
@@ -749,12 +757,23 @@ def _add_task_parsers(sub):
     p.set_defaults(func=cmd_task_priority)
     for name, fn, text in (("cancel", cmd_task_cancel, "cancel a task and close its issue as not planned (a dry run unless --apply)"),
                            ("close", cmd_task_close, "close the issue of a merged task or an answered question as completed; with the "
-                            "database store a question moves to cancelled and a merged task stays (a dry run unless --apply)")):
+                            "database store closing is a no-op beyond the state: a merged task stays merged (there is no issue to "
+                            "close) and a question moves to cancelled (a dry run unless --apply)")):
         p = t.add_parser(name, help=text)
         common(p, True)
         p.add_argument("id")
         p.add_argument("--apply", action="store_true")
         p.set_defaults(func=fn)
+    p = t.add_parser("merged", help="record that the result of an unmerged task was merged: unmerged to merged through the gate, the merge "
+                     "commit in the event's detail; on GitHub the label unmerged swapped for merged. Then `ckp task close` "
+                     "(a dry run unless --apply)")
+    common(p, True, by=False)
+    p.add_argument("id")
+    p.add_argument("--ref-commit", help="the merge commit (its SHA), written into the gate's event detail")
+    p.add_argument("--by", required=True, choices=("owner", "interactive"))
+    p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction in the feedback log, e.g. F-1559")
+    p.add_argument("--apply", action="store_true")
+    p.set_defaults(func=cmd_task_merged)
     p = t.add_parser("export-legacy", help="the existing tasks as plain records for the one-time import (read-only; JSON)")
     common(p)
     p.add_argument("--out", help="the file to write (default: standard output)")

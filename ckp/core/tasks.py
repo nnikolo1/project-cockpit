@@ -2,7 +2,8 @@
 
 Thin and project-scoped over dispatcher.tasks. `project` is the project record `{"repo": "owner/name", "short": ..., ...}`; every
 GitHub call goes through the injected `run(args) -> stdout` (default: the real `gh`). `file_task` makes an embryo only; `release_task` adds the label `released` to a clear embryo (owner, 2026-11-28);
-`cancel_task` and `close_task` end a task for the interactive agent on the owner's instruction (owner, 2026-12-01); `set_priority` sets the
+`cancel_task` and `close_task` end a task for the interactive agent on the owner's instruction (owner, 2026-12-01); `mark_merged` records
+the merge of an unmerged task's result (PC-212: the label `unmerged` swapped for `merged`); `set_priority` sets the
 priority label by the owner or by the interactive agent on the owner's instruction (owner, 2026-12-02).
 The model and the effort a task requests (PC-205, replacing the levels of PC-193) are the labels `model:<name>` and `effort:<level>`, set at
 filing, at release or by `set_levels` while the task is not yet WIP; the labels the repository lacks for the values given are created by
@@ -294,6 +295,45 @@ def cancel_task(project, task_id, apply=False, *, run=_run):
 def close_task(project, task_id, apply=False, *, run=_run):
     """Close the issue of a merged task, or of an answered question, as completed. A dry run unless `apply`."""
     return _end_task(project, task_id, ("merged",), (), "completed", apply, "closed", run, question_ok=True)
+
+
+COMMIT = re.compile(r"^[0-9a-fA-F]{7,64}$")   # a commit SHA, abbreviated or full (SHA-1 or SHA-256)
+
+
+def commit_problem(ref_commit):
+    """None, or why `ref_commit` is not a commit SHA (None: no commit given)."""
+    if ref_commit is None or (isinstance(ref_commit, str) and COMMIT.match(ref_commit)):
+        return None
+    return f"--ref-commit {ref_commit!r} is not a commit SHA (7 to 64 hexadecimal digits)"
+
+
+def mark_merged(project, task_id, apply=False, *, ref_commit=None, run=_run):
+    """`ckp task merged` (PC-212): record that the result of an unmerged task was merged, as the label script of a consuming project did
+    (scripts/mark_merged.py): the label `unmerged` swapped for `merged` in one edit; the issue stays open (`close_task` closes it).
+    Refused for a task in any other state and for a `ref_commit` that is not a commit SHA. The merge commit is given back in the result
+    (a label carries no detail). A dry run unless `apply`."""
+    try:
+        if (bad := commit_problem(ref_commit)):
+            return _result(False, error=bad)
+        src, short, tasks = _derived(project, run)
+        number = int(src._number(task_id))
+        t = next((t for t in tasks if t["number"] == number), None)
+        if t is None:
+            return _result(False, error=f"no task {task_id} in {project['repo']}")
+        key = f"{short}-{number}"
+        if t["stage"] != "unmerged":
+            return _result(False, error=f"{key} is {t['stage']}; only an unmerged task can be marked merged")
+        before = sorted(t["labels"])
+        after = sorted((set(before) - {"unmerged"}) | {"merged"})
+        data = {"id": key, "before": before, "after": after, "to": "merged", "ref_commit": ref_commit, "applied": bool(apply)}
+        if apply:
+            github.edit_labels(project["repo"], number, ["merged"], ["unmerged"], run=run)
+        log.info("%s: merged %s: labels %s -> %s%s", key, "applied" if apply else "dry run", before, after,
+                 f", merge commit {ref_commit}" if ref_commit else "")
+        return _result(True, data)
+    except Exception as e:  # noqa: BLE001
+        log.exception("mark_merged failed")
+        return _result(False, error=f"{type(e).__name__}: {e}")
 
 
 PRIORITY_STAGES = ("embryo", "released", "wip")   # the label orders what has not started; a running task may still be re-ranked

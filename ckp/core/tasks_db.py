@@ -8,8 +8,9 @@ The labels of a task on the hosting service have equivalents here: `type:<T>` th
 `show` return the fields of ckp/core/tasks.py, the labels as those equivalents and no url (a task here is not an issue). The authority
 analysis is the latest analysis whose result is clear, flagged or stale; `comment` records its text as an analysis (no comments table,
 owner decision): the marker form `<!-- analysis: clear|flagged|stale ... -->` with that result, any other text with the result
-`comment` and the text as its detail. `close` ends a question by the move to cancelled (the only end the transitions give a question)
-and leaves a merged task as it is (merged is final here; there is no issue to close)."""
+`comment` and the text as its detail. `mark_merged` moves an unmerged task to merged (PC-212, the merge commit in the event's detail).
+`close` ends a question by the move to cancelled (the only end the transitions give a question) and leaves a merged task as it is
+(merged is final here; there is no issue to close)."""
 import datetime as dt
 import functools
 import logging
@@ -331,6 +332,28 @@ def cancel_task(store, project, task_id, apply=False):
 def close_task(store, project, task_id, apply=False):
     """A merged task: nothing to move (merged is final). A question (an answered one): the move to cancelled. A dry run unless `apply`."""
     return _end(store, project, task_id, ("merged",), "cancelled", "closed", apply, question_ok=True)
+
+
+@_safe
+def mark_merged(store, project, task_id, apply=False, *, ref_commit=None):
+    """`ckp task merged` (PC-212): the gate's move of an unmerged task to merged; the event's detail names the actor, the F-number of the
+    instruction and the merge commit when given (`merged by interactive on instruction F-n; merge commit SHA`). Refused as in
+    ckp/core/tasks.py `mark_merged` (a task in any other state, a `ref_commit` that is not a commit SHA) and for a move the actor may not
+    make (a Worker, the Dispatcher). A dry run unless `apply`; before and after are the label equivalents. `close_task` then has nothing
+    to move."""
+    if (bad := T.commit_problem(ref_commit)):
+        return _result(False, error=bad)
+    t = _row(store, project, task_id)
+    if t["state"] != "unmerged":
+        return _result(False, error=f"{task_id} is {t['state']}; only an unmerged task can be marked merged")
+    _may(store, "unmerged", "merged")
+    data = {"id": task_id, "before": _labels(t), "after": _labels(dict(t, state="merged")), "to": "merged", "ref_commit": ref_commit,
+            "applied": bool(apply)}
+    detail = _on(store, "merged") + (f"; merge commit {ref_commit}" if ref_commit else "")
+    if apply:
+        _gate(W.move(store.conn, task_id, "merged", store.actor, detail))
+    log.info("%s: merged %s in the database: %s", task_id, "applied" if apply else "dry run", detail)
+    return _result(True, data)
 
 
 # --- the model lookup (`ckp models`)
