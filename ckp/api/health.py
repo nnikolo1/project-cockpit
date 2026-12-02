@@ -23,6 +23,10 @@ log = logging.getLogger("cockpit")
 
 # ---------- compliance check (Settings > Policies): the report is the check's (PC-108); the Cockpit shows it and starts the check ----------
 _compliance_lock = threading.Lock()
+# pids of the runs started here whose end is not yet recorded: the waiter reaps the child before it can write the end, and in between the
+# status says running with a dead pid, which read as "interrupted" (PC-173); the status and this set change together under _status_lock
+_waiting = set()
+_status_lock = threading.Lock()
 
 
 def compliance_status_path(p):
@@ -44,12 +48,14 @@ def _alive(pid):
 
 def compliance_of(p):
     """One project's compliance view: configured, the report (date, violations; None = never run), the run state."""
-    try:
-        status = json.loads(compliance_status_path(p).read_text())
-    except (OSError, ValueError):
-        status = None
+    with _status_lock:
+        try:
+            status = json.loads(compliance_status_path(p).read_text())
+        except (OSError, ValueError):
+            status = None
+        alive = bool(status) and (status.get("pid") in _waiting or _alive(status.get("pid")))
     out = dict(name=p.get("name", ""), configured=bool(p.get("compliance") and p.get("git")), report=None, path=core_health.COMPLIANCE_REPORT,
-               run=dict(status or {}, state=core_health.compliance_run_state(status, status and _alive(status.get("pid")))))
+               run=dict(status or {}, state=core_health.compliance_run_state(status, alive)))
     f = compliance_report_file(p)
     if f:
         try:
@@ -80,12 +86,16 @@ def start_compliance(p):
         proc = subprocess.Popen(p["compliance"], cwd=pathlib.Path(p["git"]).expanduser(), stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 start_new_session=True, env=dict(os.environ, COMPLIANCE_REPORT=core_health.COMPLIANCE_REPORT))
         rec = dict(state="running", pid=proc.pid, started=time.time())
-        _write_json(f, rec)
+        with _status_lock:
+            _waiting.add(proc.pid)
+            _write_json(f, rec)
 
     def wait():
         code = proc.wait()
         logf.close()
-        _write_json(f, dict(rec, state="ended", exit=code, ended=time.time()))
+        with _status_lock:
+            _write_json(f, dict(rec, state="ended", exit=code, ended=time.time()))
+            _waiting.discard(proc.pid)
         log.info("compliance check of %s ended with exit %s", name, code)
 
     threading.Thread(target=wait, daemon=True).start()
