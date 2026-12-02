@@ -70,6 +70,10 @@ A deployment to production is a task of type `deployment`. It is never assigned 
 
 **Standing sanction (owner, 2026-12-02, constitutional amendment).** The Owner sanctions in advance every deploy of a tested batch to production: the merged main branch passes the tests and the test environment, the dry run is clean, and no Worker runs. The Interactive Agent then deploys without asking and records the deploy in the deploy log. The sanction does not reach what always needs the Owner's explicit approval (DDL, configuration, the constitution, instruction files and other policy documents, "Some changes always need the Owner's approval"): a batch that contains such a change is deployed only when the approval is on its task. A deploy that does not meet these conditions needs the Owner's sanction for that deploy. The Owner can withdraw the standing sanction at any time.
 
+## A change to the ERM includes its readers and writers (owner, 2026-12-02, constitutional amendment)
+
+A change to the ERM is not done until the code that reads and writes the changed tables is changed too (owner, 2026-12-02).
+
 ## Questions and requests for permission are clearly marked (owner, 2026-12-02, constitutional rule; all projects at all times)
 
 Every question to the Owner and every request for permission is clearly highlighted as such: it stands in its own line that begins with the word **Question:** or **Permission needed:**, names exactly what is asked and, where there are options, lists them. A question or a request for permission is never hidden in a statement of intent or an offer ("I'd do X unless you say otherwise", "if you want Y, say so"): what the assistant has decided it states and does; what it needs the Owner for it asks, marked. Vagueness in such a statement is a gross violation (owner, 2026-12-02).
