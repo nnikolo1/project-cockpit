@@ -35,14 +35,13 @@ NODES = [
     node(2, BASE + ["released", "module:taskqueue"], [P2, ev("released", T1)]),
     node(3, BASE + ["released", "wip"], [P2, ev("released", T1), ev("wip", T2)]),
     node(4, BASE + ["released", "unmerged"], [P2, ev("released", T1), ev("wip", T2), ev("unmerged", T3)]),
-    node(5, BASE + ["released", "merged"], [P2, ev("released", T1), ev("merged", T3)], state="CLOSED", reason="COMPLETED", closed=T3),
-    node(6, BASE + ["cancelled"], [P2, ev("cancelled", T2)], state="CLOSED", reason="NOT_PLANNED", closed=T2),
+    # PC-5 (merged) and PC-6 (cancelled) are closed: the import leaves closed tasks out (owner, 2026-12-02), so this parity fixture has none
     node(7, BASE + ["released", "failed"], [P2, ev("released", T1), ev("failed", T2)]),
     node(8, ["question", "type:decision", "nice", "P2"], [P2]),
     node(9, BASE, [P2], parent=2),
-    node(10, BASE + ["released"], [P2, ev("released", T1)], blockers=(2, 5)),
+    node(10, BASE + ["released"], [P2, ev("released", T1)], blockers=(2,)),
     node(11, ["type:feature", "must", "due:2026-12-24", "P1", "released"], [ev("P1", T1), ev("due:2026-12-24", T2), ev("released", T2)], parent=2),
-    node(12, BASE + ["released"], [P2, ev("released", T1)], blockers=(5,)),
+    node(12, BASE + ["released"], [P2, ev("released", T1)]),
 ]
 
 
@@ -60,7 +59,7 @@ def github_raw():
 def imported(tmp_path):
     """The fixture imported through the gate into a temporary database -> the open connection."""
     conn = taskdb.open_db(tmp_path / "w.db")
-    records = LT.read_legacy(PROJECT, run=Run())
+    records = LT.read_legacy(PROJECT, run=Run(), open_only=False)   # the parity compares every fixture task, closed ones too (PC-201 made open-only the default)
     p = LI.plan(records, PROJECT, conn, by="owner", now="2026-11-25T00:00:00Z")
     assert LI.blockers(p) == [] and LI.apply_plan(conn, p, PROJECT) == []
     return conn
