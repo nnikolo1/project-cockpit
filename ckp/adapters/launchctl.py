@@ -31,3 +31,13 @@ class Launchctl:
 
     def reload(self, label, file):
         return process.restart_service(label, plist=file, uid=self.uid, run=self.run, sleep=self.sleep)
+
+    def unload(self, label):
+        """`launchctl bootout gui/<uid>/<label>`; a job that is not loaded counts as unloaded. -> (ok, detail)."""
+        if not self.loaded(label):
+            return True, f"{label} was not loaded"
+        try:
+            self.run(["launchctl", "bootout", f"gui/{self.uid}/{label}"])
+        except Exception as e:   # noqa: BLE001 - answered, not raised
+            return False, f"bootout of {label} failed: {getattr(e, 'stderr', None) or e}"
+        return True, f"{label} unloaded"

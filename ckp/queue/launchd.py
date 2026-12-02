@@ -185,6 +185,21 @@ def backup_plist(drive, settings, projects_file, log_file, cockpit_dir=COCKPIT_D
                 StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
 
 
+def cutover_label(env=PRODUCTION):
+    return f"{PREFIX}.cutover" if env == PRODUCTION else f"{PREFIX}.{env}.cutover"
+
+
+def cutover_plist(plan, at, log_file, cockpit_dir=COCKPIT_DIR, python="python3", env=PRODUCTION):
+    """PC-200: the one-shot run of `ckp cutover apply --plan PLAN --scheduled --at AT` at the local time `at` (an aware datetime).
+    launchd's calendar has no year: the run itself refuses outside a few hours after `at`, so the job does nothing a year later."""
+    local = at.astimezone()
+    args = [str(python), "-m", "ckp", "cutover", "apply", "--plan", str(plan), "--apply", "--scheduled", "--at", at.isoformat()]
+    return dict(Label=cutover_label(env), ProgramArguments=args,
+                StartCalendarInterval=dict(Month=local.month, Day=local.day, Hour=local.hour, Minute=local.minute),
+                WorkingDirectory=str(cockpit_dir), EnvironmentVariables=_env(cockpit_dir, env),
+                StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
+
+
 def render(argv=None):
     ap = argparse.ArgumentParser(prog="dispatcher.launchd render", description="write the LaunchAgent files; installs nothing")
     ap.add_argument("--queue", action="store_true", help="render the one job for all projects the settings list (no --project, --repo, --repo-dir)")
