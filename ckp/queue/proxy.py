@@ -10,7 +10,10 @@ the Worker slot's current run, `<task>/<attempt>`, read from the Dispatcher's st
 
 PC-160, the package relay: `GET|HEAD /pkg/<host>/<path>` is fetched read-only from https://<host>/<path> when <host> is on the owner's
 allowlist, the setting `package_hosts` (empty by default, re-read at every request, so an empty or unreadable list passes nothing); any
-other method or host is refused. Links to listed hosts in a text answer (an index page) are rewritten to come back through the relay.
+other method or host is refused. Links to listed hosts in a text answer (an index page) and a redirect's `Location` to a listed host are
+rewritten to come back through the relay; a `Location` to another host is passed unchanged, so it leads nowhere from a Worker. The
+relay's own refusals carry the header `X-Package-Relay` (the reason), which tells them from the upstream's; the Workers' `fetch`
+(dispatcher/image/fetch) reads pages through it.
 What comes back is untrusted data. Web search needs no relay: the model service's own search runs inside /v1/messages.
 """
 import argparse
@@ -81,8 +84,8 @@ def setting_package_hosts():
 
 
 def package_env(base_url):
-    """The environment that points a Worker's package managers at the relay (pip is the one in the image)."""
-    return {"PIP_INDEX_URL": f"{base_url}{PACKAGE_PREFIX}pypi.org/simple/", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+    """The environment that points a Worker's package managers (pip is the one in the image) and its page reader `fetch` at the relay."""
+    return {"PIP_INDEX_URL": f"{base_url}{PACKAGE_PREFIX}pypi.org/simple/", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PACKAGE_RELAY": base_url}
 
 
 def rewrite_links(data, hosts, base):
@@ -207,9 +210,11 @@ def make_handler(token, workers, usage, upstream, state_path=None, package_hosts
         def log_message(self, *a):
             pass
 
-        def _reply(self, status, label=None):
+        def _reply(self, status, label=None, relay=None):
             log.info("%s %s %s worker=%s", status, self.command, self.path.split("?", 1)[0], label)
             self.send_response(status)
+            if relay:
+                self.send_header("x-package-relay", relay)   # the relay's own refusal, not the upstream's answer
             self.send_header("content-length", "0")
             self.send_header("connection", "close")
             self.end_headers()
@@ -221,11 +226,11 @@ def make_handler(token, workers, usage, upstream, state_path=None, package_hosts
             host = host.lower()
             if self.command not in READ_METHODS:
                 log.warning("package relay refused %s %s: not a read", self.command, host[:100])
-                return self._reply(405)
+                return self._reply(405, relay="not a read")
             hosts = package_hosts()
             if not HOST_NAME.fullmatch(host) or host not in hosts:
                 log.warning("package relay refused %s %s: not on the allowlist", self.command, host[:100])
-                return self._reply(403)
+                return self._reply(403, relay="host not on the allowlist")
             sent = self.headers.get("host") or ""
             base = f"http://{sent if RELAY_HOST.fullmatch(sent) else '127.0.0.1'}{PACKAGE_PREFIX}"
             h = {"User-Agent": "cockpit-package-relay", "Accept": self.headers.get("accept") or "*/*", "Accept-Encoding": "identity"}
@@ -233,7 +238,7 @@ def make_handler(token, workers, usage, upstream, state_path=None, package_hosts
                 status, resp_headers, chunks = package_upstream(self.command, host, "/" + rest, h)
             except OSError as e:
                 log.warning("package relay upstream failed %s: %s", host, type(e).__name__)
-                return self._reply(502)
+                return self._reply(502, relay="upstream failed")
             ctype = next((v for k, v in resp_headers if k.lower() == "content-type"), "")
             body = None
             if self.command == "GET" and ctype.lower().startswith(REWRITE_TYPES):
@@ -242,7 +247,7 @@ def make_handler(token, workers, usage, upstream, state_path=None, package_hosts
                     body += chunk
                     if len(body) > REWRITE_LIMIT:
                         log.warning("package relay: text answer of %s above %d bytes", host, REWRITE_LIMIT)
-                        return self._reply(502)
+                        return self._reply(502, relay="text answer too large")
                 body = rewrite_links(bytes(body), hosts, base)
             log.info("%s %s %s%s (package relay)", status, self.command, host, ("/" + rest)[:200])
             self.send_response(status)

@@ -98,6 +98,30 @@ def test_the_model_path_is_unchanged(relay):
     assert calls == []
 
 
+def test_a_redirect_to_a_listed_host_comes_back_through_the_relay_and_any_other_is_left_unreachable(relay):
+    _, _, hosts = relay   # its allowlist; the fixture's upstream answers 200, so a redirecting one here
+    hosts.update({"pypi.org", "files.pythonhosted.org"})
+    sock = os.path.join(tempfile.mkdtemp(dir="/tmp"), "r.sock")
+    targets = {"/in": "https://files.pythonhosted.org/x.whl", "/out": "https://elsewhere.example/x"}
+    srv = proxy.make_server(sock, "REAL", {}, proxy.Usage(), None, package_hosts=lambda: hosts,
+                            package_upstream=lambda m, h, p, hd: (302, [("Location", targets[p]), ("Content-Length", "0")], iter([b""])))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert ask(sock, "GET", "/pkg/pypi.org/in")[1]["location"] == "http://127.0.0.1:8089/pkg/files.pythonhosted.org/x.whl"
+        assert ask(sock, "GET", "/pkg/pypi.org/out")[1]["location"] == "https://elsewhere.example/x"   # no route from a Worker
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_the_relays_own_refusals_are_marked_and_the_upstreams_answers_are_not(relay):
+    sock, _, hosts = relay
+    hosts.add("pypi.org")
+    assert ask(sock, "GET", "/pkg/evil.example/x")[1]["x-package-relay"] == "host not on the allowlist"
+    assert ask(sock, "POST", "/pkg/pypi.org/x")[1]["x-package-relay"] == "not a read"
+    assert "x-package-relay" not in ask(sock, "GET", "/pkg/pypi.org/simple/")[1]
+
+
 def test_package_env_points_pip_at_the_relay():
     assert proxy.package_env("http://127.0.0.1:8089")["PIP_INDEX_URL"] == "http://127.0.0.1:8089/pkg/pypi.org/simple/"
 
