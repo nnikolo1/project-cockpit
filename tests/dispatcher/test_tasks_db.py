@@ -1,5 +1,6 @@
 """PC-197, cut-over 1: the Dispatcher's task source over the gate (ckp/queue/tasks_db.py) and the setting task_store that chooses it per
-project. A temporary database, fake gh and git, no network."""
+project; PC-204: the ERM baseline (no class, dependency rows are blockers without a type, the request's model and effort on the Task).
+A temporary database, fake gh and git, no network."""
 import datetime as dt
 import json
 import pathlib
@@ -45,8 +46,8 @@ def gate(db, fn, *args, **kw):
         conn.close()
 
 
-def file(db, n, project="PC", type="feature", class_="nice", priority=2, deadline=None, state="released", parent=None, **kw):
-    tid = ok(gate(db, W.file_task, project, f"title {n}", "text", type, class_, priority, "owner", number=n, deadline=deadline, at=T0,
+def file(db, n, project="PC", type="feature", priority=2, deadline=None, state="released", parent=None, **kw):
+    tid = ok(gate(db, W.file_task, project, f"title {n}", "text", type, priority, "owner", number=n, deadline=deadline, at=T0,
                   parent=parent, **kw))["task_id"]
     if state != "embryo":
         ok(gate(db, W.release, tid, "owner"))
@@ -71,22 +72,23 @@ def use_database(config, project):
 
 # --- released(): parity with GitHubTasks ---
 def test_the_same_tasks_give_the_same_ranked_released_list_from_both_sources(db):
+    """GitHub tasks without a `must` label: the database has no class, so the two sources rank the same tasks the same way."""
     gh = Gh([
-        node(1, ["P1", "must", "due:2026-12-10"], events=["P1", "due:2026-12-10"]),
+        node(1, ["P1", "due:2026-12-10"], events=["P1", "due:2026-12-10"]),
         node(2),
         node(3, ["P1"], events=["P1"]),
         node(4, blocked=[2]),
         node(5, ["question"]),
         node(6, ["wip"]),
-        node(7, ["must", "due:2026-12-05"], events=["due:2026-12-05"]),
+        node(7, ["due:2026-12-05"], events=["due:2026-12-05"]),
         node(8, ["P3"], events=["P3"]),
         node(9, ["merged"]),
     ])
-    for n, kw in ((1, dict(priority=1, class_="must", deadline="2026-12-10")), (2, {}), (3, dict(priority=1)), (4, {}),
-                  (5, dict(type="question")), (6, dict(state="wip")), (7, dict(class_="must", deadline="2026-12-05")), (8, dict(priority=3)),
+    for n, kw in ((1, dict(priority=1, deadline="2026-12-10")), (2, {}), (3, dict(priority=1)), (4, {}),
+                  (5, dict(type="question")), (6, dict(state="wip")), (7, dict(deadline="2026-12-05")), (8, dict(priority=3)),
                   (9, dict(state="unmerged"))):
         file(db, n, **kw)
-    ok(gate(db, W.add_dependency, "PC-2", "PC-4", "blocks", "owner"))
+    ok(gate(db, W.add_dependency, "PC-2", "PC-4", "owner"))
     github = T.GitHubTasks("own/project-cockpit", gh, lambda a, c: "", "/repo", short="PC", now=lambda: NOW)
 
     def view(ts):
@@ -94,16 +96,47 @@ def test_the_same_tasks_give_the_same_ranked_released_list_from_both_sources(db)
     want = D.rank([t for t in github.released() if not t.blocked])
     got = source(db).released()
     assert view(got) == view(want)
-    assert [t.id for t in got] == ["PC-1", "PC-3", "PC-7", "PC-2", "PC-8"]   # priority, deadline, unblocks, must, number
-    assert all(t.store == "database" and t.type == "feature" for t in got)
+    assert [t.id for t in got] == ["PC-1", "PC-3", "PC-7", "PC-2", "PC-8"]   # priority, deadline, unblocks, number
+    assert all(t.store == "database" and t.type == "feature" and not t.must for t in got)
+    projects = T.ProjectsTasks([{"short": "PC", "repo": "own/project-cockpit", "repo_dir": "/c"}], MultiGh({"project-cockpit": gh.nodes}),
+                               lambda a, c: "")
+    assert [t.id for t in projects.released() if not t.blocked] == [t.id for t in got]   # the multi-project order of GitHub's tasks
 
 
-def test_released_carries_type_and_levels_and_the_parents_deadline(db):
+def test_the_ranking_is_priority_deadline_unblocks_then_number_and_never_reads_a_class(db):
+    file(db, 5)
+    file(db, 3)
+    file(db, 4)                                  # unblocks PC-9, an open embryo
+    file(db, 9, state="embryo")
+    ok(gate(db, W.add_dependency, "PC-4", "PC-9", "owner"))
+    file(db, 6, priority=1)
+    file(db, 7, deadline="2026-12-20")
+    got = source(db).released()
+    assert [(t.id, t.unblocks) for t in got] == [("PC-6", 0), ("PC-7", 0), ("PC-4", 1), ("PC-3", 0), ("PC-5", 0)]
+    assert [t.id for t in D.rank(reversed(got))] == [t.id for t in got]
+    conn = taskdb.open_db(db)
+    task_cols = {r[1] for r in conn.execute("PRAGMA table_info(task)")}
+    dep_cols = {r[1] for r in conn.execute("PRAGMA table_info(task_dependency)")}
+    conn.close()
+    assert "class" not in task_cols and dep_cols == {"task1_id", "task2_id"}   # the baseline the ranking runs on
+
+
+def test_released_carries_type_and_the_requested_model_and_effort_and_the_parents_deadline(db):
     file(db, 1, deadline="2026-12-24", state="embryo")
-    file(db, 2, parent="PC-1", type="research", model_level="strong", effort_level="high")
+    file(db, 2, parent="PC-1", type="research", model="claude-opus-5-5", effort_level="high")
     file(db, 3, type="deployment", state="embryo")
     t, = source(db).released()
-    assert (t.id, t.type, t.model_level, t.effort_level, t.due, t.text) == ("PC-2", "research", "strong", "high", "2026-12-24", "text")
+    assert (t.id, t.type, t.model, t.effort_level, t.due, t.text) == ("PC-2", "research", "claude-opus-5-5", "high", "2026-12-24", "text")
+
+
+def test_each_level_of_the_request_is_nullable_on_its_own_and_a_release_sets_them(db):
+    file(db, 1, model="claude-sonnet-5-5")
+    file(db, 2, effort_level="xhigh")
+    file(db, 3)
+    tid = file(db, 4, state="embryo")
+    ok(gate(db, W.release, tid, "owner", model="claude-haiku-5-5", effort_level="low"))
+    got = {t.id: (t.model, t.effort_level) for t in source(db).released()}
+    assert got == {"PC-1": ("claude-sonnet-5-5", None), "PC-2": (None, "xhigh"), "PC-3": (None, None), "PC-4": ("claude-haiku-5-5", "low")}
 
 
 def test_released_lists_one_project_only_and_releases_aged_embryos(db):
