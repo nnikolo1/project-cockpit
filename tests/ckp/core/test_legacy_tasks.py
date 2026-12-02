@@ -55,7 +55,7 @@ class Run:
 
 
 def base(number, **kw):
-    return {**dict(number=number, title=f"[PC-{number}] title {number}", description=BODY, stage="embryo", type=None, module=None,
+    return {**dict(number=number, title=f"[PC-{number}] title {number}", description=BODY, state="open", stage="embryo", type=None, module=None,
                    priority=None, deadline=None, parent=None, blocked_by=[], author=None, created_at=f"2026-11-{number:02d}T08:00:00Z",
                    closed_at=None, state_reason=None, events=[]), "class": None, **kw}
 
@@ -65,24 +65,33 @@ EXPECTED = {
     2: base(2, stage="released", module="taskqueue", events=[dict(at=T1, name="released")], **{"class": "must"}),
     3: base(3, stage="wip", events=[dict(at=T1, name="released"), dict(at=T2, name="wip")]),
     4: base(4, stage="unmerged", events=[dict(at=T1, name="released"), dict(at=T2, name="wip"), dict(at=T3, name="unmerged")]),
-    5: base(5, stage="merged", closed_at=T3, state_reason="completed", events=[dict(at=T1, name="released"), dict(at=T3, name="merged")]),
-    6: base(6, stage="cancelled", closed_at=T2, state_reason="not_planned", events=[dict(at=T2, name="cancelled")]),
+    5: base(5, state="closed", stage="merged", closed_at=T3, state_reason="completed", events=[dict(at=T1, name="released"), dict(at=T3, name="merged")]),
+    6: base(6, state="closed", stage="cancelled", closed_at=T2, state_reason="not_planned", events=[dict(at=T2, name="cancelled")]),
     7: base(7, stage="failed", events=[dict(at=T1, name="released"), dict(at=T2, name="failed")]),
     8: base(8, type="decision", author="interactive"),
     9: base(9, parent=2, **{"class": "nice"}),
     10: base(10, blocked_by=[2, 3]),
     11: base(11, priority=2, deadline="2026-12-24"),
-    12: base(12, stage="merged", closed_at=T3, state_reason="completed"),
+    12: base(12, state="closed", stage="merged", closed_at=T3, state_reason="completed"),
 }
 
 
 def test_every_record_is_exactly_as_described_and_sorted_by_number():
     run = Run()
-    got = LT.read_legacy(PROJECT, run=run)
+    got = LT.read_legacy(PROJECT, run=run, open_only=False)
     assert [r["number"] for r in got] == list(range(1, 13))
     for r in got:
         assert r == EXPECTED[r["number"]], r["number"]
     assert len(run.calls) == 1   # one page; no timeline re-read needed, no comments in a record
+
+
+def test_open_only_is_the_default_and_leaves_the_closed_issues_out():
+    got = LT.read_legacy(PROJECT, run=Run())
+    assert [r["number"] for r in got] == [1, 2, 3, 4, 7, 8, 9, 10, 11]      # not the closed 5 (merged), 6 (cancelled), 12
+    assert all(r == EXPECTED[r["number"]] and r["state"] == "open" for r in got)
+    assert LT.read_legacy(PROJECT, run=Run(), open_only=True) == got
+    every = LT.read_legacy(PROJECT, run=Run(), open_only=False)
+    assert LT.split_open(every) == (got, [EXPECTED[5], EXPECTED[6], EXPECTED[12]])
 
 
 def test_thinned_label_events_are_reread_per_issue():

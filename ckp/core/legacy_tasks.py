@@ -1,5 +1,5 @@
-"""The existing tasks of a project (its issues, any state, questions included) as plain records, for the one-time import into the workflow
-store (ADR 0023; PC-163). Read-only: no write anywhere. Every hosting-service call goes through the injected `run`, as in ckp/core/tasks.py.
+"""The existing tasks of a project (its issues, questions included; the open ones by default, any state for the legacy export) as plain
+records, for the one-time import into the workflow store (ADR 0023; PC-163, PC-201). Read-only: no write anywhere. Every hosting-service call goes through the injected `run`, as in ckp/core/tasks.py.
 Comments are not part of a record (no comments table; the old issues stay on the hosting service as a read-only record)."""
 import logging
 
@@ -24,7 +24,7 @@ def _after(labels, prefix):
 def _record(issue, task, events):
     labels = issue["labels"]
     return dict(
-        number=issue["number"], title=issue["title"], description=issue.get("body") or "", stage=task["stage"],
+        number=issue["number"], title=issue["title"], description=issue.get("body") or "", state=issue.get("state"), stage=task["stage"],
         type=_after(labels, "type:"), **{"class": "must" if "must" in labels else "nice" if "nice" in labels else None},
         module=_after(labels, "module:"), priority=task["prio"], deadline=task["deadline"], parent=issue.get("parent"),
         blocked_by=list(issue.get("blocked_by") or []), author=_after(labels, "author:"), created_at=issue["created_at"],
@@ -32,9 +32,20 @@ def _record(issue, task, events):
         events=[dict(at=e["t"], name=e["name"]) for e in sorted(events, key=lambda e: e["t"])])
 
 
-def read_legacy(project, run=_run):
-    """project: {"repo": "owner/name", "short": ...} -> the records of all its issues, sorted by number. The stage, priority and deadline are
-    those of the existing derivation (L.derive: only the manager's protected labels count); the events are the label events that set a
+def is_open(record):
+    """Whether the issue of a record is open on the hosting service (closed: merged, cancelled and the like)."""
+    return record["state"] == "open"
+
+
+def split_open(records):
+    """records -> (the open ones, the closed ones), each in the given order."""
+    return [r for r in records if is_open(r)], [r for r in records if not is_open(r)]
+
+
+def read_legacy(project, run=_run, open_only=True):
+    """project: {"repo": "owner/name", "short": ...} -> the records of its open issues (with `open_only`, the default; owner,
+    2026-12-02: only the tasks not closed yet are migrated) or of all its issues (`open_only=False`, the legacy export), sorted by
+    number. The stage, priority and deadline are those of the existing derivation (L.derive: only the manager's protected labels count); the events are the label events that set a
     stage, oldest first. Label events GitHub thinned on the page are re-read per issue (as the viewer does); a failing call raises
     LegacyReadError."""
     try:
@@ -60,7 +71,11 @@ def read_legacy(project, run=_run):
         if e["kind"] == "labeled" and e["name"] in STAGE_EVENTS:
             stage_events.setdefault(e["number"], []).append(e)
     out = [_record(i, by_number[i["number"]], stage_events.get(i["number"], [])) for i in sorted(issues, key=lambda i: i["number"])]
-    log.info("%s: %d legacy task(s) read", project.get("repo"), len(out))
+    if open_only:
+        out, closed = split_open(out)
+        log.info("%s: %d open legacy task(s) read, %d closed left out", project.get("repo"), len(out), len(closed))
+    else:
+        log.info("%s: %d legacy task(s) read", project.get("repo"), len(out))
     return out
 
 

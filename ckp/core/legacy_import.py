@@ -1,7 +1,11 @@
 """`ckp task import` (PC-182, ADR 0023): the legacy tasks of a project (ckp/core/legacy_tasks.py) written into the workflow database
 through the gate (ckp/core/workflow.py), with a plan shown before it is applied (owner, 2026-12-02, F-1399).
 
-`plan()` is pure: it maps every legacy record onto a task row, a creation event and the transitions, and lists every guess. A dry run
+Only the open tasks are migrated (owner, 2026-12-02, PC-201): the closed ones (merged, cancelled and the like) are left out, a blocker
+or a parent that is closed is dropped (the open task is no longer blocked by it, the child has no parent), each drop one line of the
+plan; the counts, the verification after apply and a second run compare against the open set.
+
+`plan()` is pure: it maps every open legacy record onto a task row, a creation event and the transitions, and lists every guess. A dry run
 reads the database read-only (or a fresh in-memory one when the file is missing) and changes nothing. `apply_plan()` writes through
 the gate only, after a dated backup of the database file; the gate's refusals stand. Comments, and with them the old analysis
 markers, are not imported."""
@@ -116,14 +120,18 @@ def _row(rec, project_id, defaults, guesses, lacking, known_types):
 
 def plan(records, project, conn, by="interactive", defaults=None, now=None):
     """The import plan of one project's legacy records against an open (read) connection. Pure apart from reading `conn`.
-    project: {"short", "name", "repo"}; defaults: {"type", "class", "priority"} named by the owner (None where not given)."""
+    records: all of them (read_legacy(open_only=False)) or the open ones only; the closed ones are left out and counted, and the links
+    of an open task to them are dropped and listed. project: {"short", "name", "repo"}; defaults: {"type", "class", "priority"} named by
+    the owner (None where not given)."""
+    records, closed = legacy_tasks.split_open(records)
+    closed_numbers = {r["number"] for r in closed}
     defaults = {k: v for k, v in (defaults or {}).items() if v is not None}
     now = W._time(now or W._now())
     pid = project["short"]
     g = _graph(conn)
     known_types = {r[0] for r in conn.execute("SELECT name FROM task_type")}
     numbers = {r["number"] for r in records}
-    guesses, lacking, shifted, tasks, present, clashes = [], [], [], [], [], []
+    guesses, lacking, shifted, tasks, present, clashes, dropped = [], [], [], [], [], [], []
     for rec in records:
         task_id, marker = f"{pid}-{rec['number']}", CREATED.format(rec["created_at"])
         if conn.execute("SELECT 1 FROM task WHERE task_id=?", (task_id,)).fetchone():
@@ -145,7 +153,10 @@ def plan(records, project, conn, by="interactive", defaults=None, now=None):
             refs[name] = []
             for n in nums:
                 ref = f"{pid}-{n}"
-                if n in numbers or conn.execute("SELECT 1 FROM task WHERE task_id=?", (ref,)).fetchone():
+                if n in closed_numbers:
+                    dropped.append(f"{task_id}: " + (f"parent #{n} is closed; the task is imported without a parent" if name == "parent"
+                                                     else f"blocker #{n} is closed; the link is dropped, the task is no longer blocked by it"))
+                elif n in numbers or conn.execute("SELECT 1 FROM task WHERE task_id=?", (ref,)).fetchone():
                     refs[name].append(ref)
                 else:
                     guesses.append(f"{task_id}: {name} #{n} is not a task of {pid}; the link is dropped")
@@ -162,7 +173,9 @@ def plan(records, project, conn, by="interactive", defaults=None, now=None):
         "add_project": exists is None,
         "counts": {"tasks": len(records), "by_state": legacy_tasks.stage_counts(records),
                    "blocked_by": sum(len(r["blocked_by"]) for r in records), "parents": sum(r["parent"] is not None for r in records),
-                   "to_write": len(tasks), "present": len(present)},
+                   "to_write": len(tasks), "present": len(present), "closed_left_out": len(closed)},
+        "left_out": f"{len(closed)} closed task(s) of {pid} left out: only the open tasks are migrated",
+        "closed_links_dropped": dropped,
         "guesses": guesses + [f"actor of the imported moves: {by} where the transition allows it, else the Dispatcher"
                               " (the legacy mover is not recorded)"] * bool(tasks),
         "lacking": lacking, "defaults_needed": needed, "defaults": defaults, "bad_defaults": bad,
@@ -231,7 +244,7 @@ def apply_plan(conn, p, project):
 
 
 def compare(conn, project_id, legacy):
-    """The counts per state in the database against the legacy counts -> the differences, one line each."""
+    """The counts per state in the database against the legacy counts (of the open set) -> the differences, one line each."""
     rows = conn.execute("SELECT s.state, count(*) FROM task t JOIN task_state s USING (task_id) WHERE t.project_id=? GROUP BY s.state",
                         (project_id,)).fetchall()
     have = dict(rows)
@@ -257,7 +270,7 @@ def run_import(project, db_path, apply=False, by="interactive", defaults=None, n
     if by not in W.WRITERS:
         return result(False, None, f"--by must be one of {', '.join(W.WRITERS)}")
     try:
-        records = legacy_tasks.read_legacy(project, **({"run": run} if run else {}))
+        records = legacy_tasks.read_legacy(project, open_only=False, **({"run": run} if run else {}))   # the closed ones name the dropped links
     except legacy_tasks.LegacyReadError as e:
         return result(False, None, str(e))
     at = W._time(now or W._now())
@@ -270,7 +283,8 @@ def run_import(project, db_path, apply=False, by="interactive", defaults=None, n
     finally:
         conn.close()
     if not apply:
-        log.info("%s: import plan, dry run: %d to write, %d present", p["project"], len(p["tasks"]), len(p["present"]))
+        log.info("%s: import plan, dry run: %d to write, %d present, %d closed left out", p["project"], len(p["tasks"]), len(p["present"]),
+                 p["counts"]["closed_left_out"])
         return result(True, dict(p, applied=False))
     problems = blockers(p)
     if problems:

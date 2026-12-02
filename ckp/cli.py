@@ -523,7 +523,7 @@ def cmd_task_export_legacy(a, run=None):
     if proj is None:
         return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
     try:
-        records = legacy_tasks.read_legacy(proj, **({"run": run} if run else {}))
+        records = legacy_tasks.read_legacy(proj, open_only=False, **({"run": run} if run else {}))
     except legacy_tasks.LegacyReadError as e:
         return _out({"ok": False, "error": str(e), "data": None})
     text = json.dumps(records, indent=2, sort_keys=True) + "\n"
