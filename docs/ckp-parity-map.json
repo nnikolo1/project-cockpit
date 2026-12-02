@@ -21,6 +21,10 @@
    "target": "ckp/api/actions",
    "basis": "page or form action that leads to a server change: its API function is the server action it posts (ckp/server/actions)"
   },
+  "action:form:levels": {
+   "target": "ckp/api/actions",
+   "basis": "page or form action that leads to a server change: its API function is the server action it posts (ckp/server/actions)"
+  },
   "action:form:moddl": {
    "target": "ckp/api/actions",
    "basis": "page or form action that leads to a server change: its API function is the server action it posts (ckp/server/actions)"
@@ -245,6 +249,10 @@
    "target": "ckp/api/actions",
    "basis": "state-changing server action (spec: the endpoint and the command call the same function); handler thin, the effect in ckp/core"
   },
+  "action:server:levels": {
+   "target": "ckp/api/actions",
+   "basis": "state-changing server action (spec: the endpoint and the command call the same function): the levels of a task through ckp.core.tasks.set_levels, the function of `ckp task set` and `ckp task release` (PC-193)"
+  },
   "action:server:moddl": {
    "target": "ckp/api/actions",
    "basis": "state-changing server action (spec: the endpoint and the command call the same function); handler thin, the effect in ckp/core"
@@ -339,6 +347,14 @@
   },
   "command:ckp task release": {
    "target": "ckp task release",
+   "basis": "already on the new structure"
+  },
+  "command:ckp task set": {
+   "target": "ckp task set",
+   "basis": "already on the new structure"
+  },
+  "command:ckp task labels": {
+   "target": "ckp task labels",
    "basis": "already on the new structure"
   },
   "command:ckp queue proxy restart": {

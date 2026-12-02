@@ -97,6 +97,35 @@ def _edit_text(form, t, repo):
     return ops, f"{t['key']} text saved; its authority analysis is now stale"
 
 
+def new_levels(form):
+    """The level labels of the submission form (PC-193): the same rule as `ckp task file` (core_tasks_model.level_change). ValueError."""
+    return core_tasks_model.level_change("the new task", "embryo", [], form.get("model") or None, form.get("effort") or None)[0]
+
+
+def levels_act(p, form, S, run):
+    """The page's `levels` action (PC-193): set or clear the model and effort levels of a task through core_tasks.set_levels, the function
+    of `ckp task set` and `ckp task release`, with the page's cached copy of the task. -> (message, the gh calls made)."""
+    from ckp.core import tasks as core_tasks   # late: it imports the queue code, which imports the server's neighbours
+    t = _task(S, form.get("n"))
+    calls, failed = [], []
+
+    def gh(args):   # set_levels speaks `gh ...`; the page's runner takes the arguments after `gh`
+        calls.append(args[1:])
+        try:
+            return run(args[1:])
+        except Exception:
+            failed.append(args[1:])
+            raise
+    r = core_tasks.set_levels(p, core_tasks.task_id_of(p, t["number"]), form.get("model"), form.get("effort"), apply=True,
+                              current=dict(stage=t["stage"], labels=[l for l in t["labels"] if l not in t.get("bad", ())]), run=gh)
+    if not r["ok"]:
+        if failed:   # GitHub failed, the request was fine: 502 as for every other action
+            raise RuntimeError(r["error"])
+        raise ValueError(r["error"].replace(core_tasks.task_id_of(p, t["number"]), t["key"]))
+    lv = r["data"]["levels"]
+    return f"{t['key']} levels: model {lv['model'] or 'default'}, effort {lv['effort'] or 'default'}", [c for c in calls if c[:2] == ["issue", "edit"]]
+
+
 def plan_action(form, S, repo, simulate=False):
     ops, msg = _plan(form, S, repo, simulate)
     # new due:<date> labels must exist before they can be added
@@ -118,6 +147,7 @@ def _plan(form, S, repo, simulate):
             raise ValueError(f"unknown module {mod!r}")
         labels = [f"type:{typ}", cls] + ([f"module:{mod}"] if mod else [])
         ops = [["label", "create", l, "-R", repo] for l in labels]  # tolerated if they exist
+        labels += new_levels(form)   # never created here: `ckp task labels` creates them; _do_act checks that they exist
         ops.append(["api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={title}", "-f", f"body={form.get('desc') or ''}"] + [x for l in labels for x in ("-f", f"labels[]={l}")])
         if form.get("parent"):
             ops.append(["api", "-X", "POST", f"repos/{repo}/issues/{_task(S, form['parent'])['number']}/sub_issues", "-F", "sub_issue_id={id}"])
@@ -427,8 +457,17 @@ def _do_act(form, run, state, ctx):
             return 503, dict(error=f"not done, and not queued: {why}")
         S = state or api_state.get_state(p=p)  # the cached state: an action does not bypass the hour (owner F-701)
         ctx["task"] = next((t["key"] for t in S["tasks"] if str(t["number"]) == str(form.get("n", "")).lstrip("#")), None)
-        ops, msg = plan_action(form, S, p["repo"], api_context.CFG["simulate"])
-        outs = execute(ops, run)
+        if form.get("action") == "levels":   # PC-193: the function of `ckp task set`; it makes its own gh calls
+            msg, ops = levels_act(p, form, S, run)
+            outs = [{} for _ in ops]
+        else:
+            ops, msg = plan_action(form, S, p["repo"], api_context.CFG["simulate"])
+            from ckp.core import tasks as core_tasks   # late, as in levels_act
+            lv = [l for op in ops if op[:2] == ["api", "-X"] for l in op if l.startswith("labels[]=") and core_tasks_model.is_level_label(l[9:])]
+            missing = core_tasks.missing_labels(p, [l[9:] for l in lv], run=lambda args: run(args[1:])) if lv else []
+            if missing:   # gh fails on a label the repository lacks: one clear error instead (PC-193)
+                raise ValueError(core_tasks.missing_error(p, missing))
+            outs = execute(ops, run)
     except api_context.UnknownProject as ex:
         return 404, dict(error=ex.args[0])
     except PermissionError as ex:

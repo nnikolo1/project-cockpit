@@ -87,6 +87,7 @@
   {"path": "tests/ckp/store/test_store_env.py", "module": "githubclient", "basis": "tests of ckp/store/env.py (PC-84)"},
   {"path": "tests/ckp/store/test_store_lock.py", "module": "githubclient", "basis": "tests of ckp/store/lock.py and layout.deploy_lock (PC-84)"},
   {"path": "tests/ckp/core/test_core_tasks.py", "module": "githubclient", "basis": "tests of the project-scoped task functions, ckp/core/tasks.py (PC-140 slice 2)"},
+  {"path": "tests/ckp/core/test_task_levels.py", "module": "githubclient", "basis": "tests of the model and effort levels of a task, ckp/core/tasks.py and tasks_model.py (PC-193)"},
   {"path": "tests/ckp/test_cli_task.py", "module": "githubclient", "basis": "tests of the `ckp task` subcommands in ckp/cli.py (PC-140 slice 2)"},
   {"path": "ckp/core/legacy_tasks.py", "module": "githubclient", "basis": "the existing tasks read into plain records for the one-time import into the workflow store (PC-163, ADR 0023)"},
   {"path": "tests/ckp/core/test_legacy_tasks.py", "module": "githubclient", "basis": "tests of ckp/core/legacy_tasks.py and `ckp task export-legacy` (PC-163)"},
