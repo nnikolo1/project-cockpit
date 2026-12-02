@@ -52,6 +52,10 @@ Wrinkles on the path to automation are removed (owner, 2026-11-24): a step still
 
 The Cockpit UI is the owner's alone (owner, 2026-11-24): its state-changing actions (release, cancel, edit, deploy) are for the owner; agents use the hosting-service command line and the commands, never the UI.
 
+## Borrow over build (owner, 2026-12-02, constitutional principle)
+
+The Cockpit piggy-backs on third-party tools as much as is practical: where a maintained tool, image, service or workflow already does the job acceptably, it is adopted and, where needed, thinly wrapped, not rebuilt. Something is built only when nothing borrowable fits, and the change that builds it says what was considered and why it was rejected. This sharpens the preference for "buy" over "build" in Principles above, which it replaces as a rule. Enforcing mechanism: every ADR and every task that builds a component states the borrowed alternatives considered (a line "Borrowed alternatives"), and the Interactive Agent's review before a merge refuses a change that builds without it (owner, 2026-12-02: "we shall piggy-back on third-party tools as much as possible ... borrow over build whenever practical").
+
 ## Local policy files: human in the loop (owner, 2026-11-25)
 
 Local policy files are never overwritten automatically (owner, 2026-11-25): violations the compliance check finds in a project's local policy markdown files are highlighted in the Cockpit UI, and resolving them is a human-in-the-loop procedure; the check, the daily job and every agent only read these files, a fix is the owner's own act, and a Worker may at most prepare a proposed text.
