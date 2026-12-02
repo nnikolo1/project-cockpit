@@ -204,6 +204,10 @@ def _move(conn, task_id, to_state, actor, detail, stamp):
     _lookup(conn, "state", to_state, "state")
     if actor is None and to_state == "wip" and task["type"] in NOT_STARTABLE:
         raise Refused(f"{task_id}: a task of type {task['type']} is never assigned to a Worker")
+    if actor is None and to_state == "wip":
+        pending = _pending_deployments(conn)
+        if pending:
+            raise Refused(f"{task_id}: no Worker starts while a deployment is pending ({', '.join(pending)}), in any project")
     now = _state(conn, task_id)
     row = conn.execute("SELECT id FROM transition WHERE from_state=? AND to_state=? AND actor IS ?", (now, to_state, actor)).fetchone()
     if row is None:
@@ -437,6 +441,28 @@ def record_quota(conn, actor, at, source, window, percent, resets_at):
 
 # --- reads
 
+def _pending_deployments(conn):
+    """The deployment tasks in the state released, oldest release first (the time of the move, then the event id)."""
+    return [r[0] for r in conn.execute(
+        "SELECT s.task_id FROM task_state s JOIN task t USING (task_id) WHERE t.type='deployment' AND s.state='released'"
+        " ORDER BY (SELECT e.at FROM event e WHERE e.task_id=s.task_id ORDER BY e.id DESC LIMIT 1),"
+        " (SELECT MAX(e.id) FROM event e WHERE e.task_id=s.task_id)")]
+
+
+@_gate
+def pending_deployments(conn):
+    """The ids of the pending deployments (type deployment, state released), oldest first: while there is one, the Dispatcher
+    starts no Worker in any project (constitution, "A pending deployment blocks every start"). Derived, never stored."""
+    return _pending_deployments(conn)
+
+
+def _by_deployment(task, pending):
+    """The pending deployment that holds back the start of a released task, or None."""
+    if task["state"] != "released" or task["type"] in NOT_STARTABLE or not pending:
+        return None
+    return pending[0]
+
+
 def _blocked(conn, task_id):
     return conn.execute("SELECT 1 FROM task_dependency d JOIN task_state s ON s.task_id = d.task1_id"
                         " WHERE d.task2_id=? AND d.type='blocks' AND s.state<>'merged'", (task_id,)).fetchone() is not None
@@ -444,8 +470,8 @@ def _blocked(conn, task_id):
 
 @_gate
 def get_task(conn, task_id, now=None):
-    """The task row, its derived state, its age (first event, days), whether it is blocked, its dependencies and its latest
-    analysis per type."""
+    """The task row, its derived state, its age (first event, days), whether it is blocked, the pending deployment that holds
+    back its start (blocked_by_deployment, derived on read), its dependencies and its latest analysis per type."""
     row = _task(conn, task_id)
     st = _one(conn, "SELECT state, first_event_at FROM task_state WHERE task_id=?", (task_id,))
     age = None
@@ -456,7 +482,7 @@ def get_task(conn, task_id, now=None):
     latest = _rows(conn, "SELECT * FROM analysis a WHERE task_id=? AND id = (SELECT MAX(id) FROM analysis"
                          " WHERE task_id=a.task_id AND type=a.type) ORDER BY type", (task_id,))
     return dict(row, state=st["state"], first_event_at=st["first_event_at"], age_days=age, blocked=_blocked(conn, task_id),
-                dependencies=deps, analyses={a["type"]: a for a in latest}, jobs=len(_jobs(conn, task_id)),
+                blocked_by_deployment=_by_deployment(dict(row, state=st["state"]), _pending_deployments(conn)), dependencies=deps, analyses={a["type"]: a for a in latest}, jobs=len(_jobs(conn, task_id)),
                 usage=_usage(conn, task_id)["total"])
 
 
@@ -473,8 +499,10 @@ def list_tasks(conn, project_id=None, state=None, type=None):
                        " WHERE (? IS NULL OR t.project_id=?) AND (? IS NULL OR s.state=?) AND (? IS NULL OR t.type=?)",
                  (project_id, project_id, state, state, type, type))
     rows.sort(key=lambda r: (r["project_id"], _number(r["task_id"], r["project_id"])))
+    pending = _pending_deployments(conn)
     for r in rows:
         r["blocked"] = _blocked(conn, r["task_id"])
+        r["blocked_by_deployment"] = _by_deployment(r, pending)
     return rows
 
 
