@@ -11,6 +11,7 @@
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
     ckp task file|release|set ... [--model-level cheap|standard|strong|none] [--effort-level low|medium|high|xhigh|max|none]   (PC-193)
     ckp task labels --project P [--apply]           (the eight level labels the repository lacks; --apply creates exactly those)
+    ckp task priority ID P1|P2|P3 --project P --by owner|interactive [--ref F-n] [--apply]   (PC-196: up to WIP; replaces any other)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
     ckp task import --project P --db FILE [--repo OWNER/NAME --short S] [--by owner|interactive]
                     [--default-type T --default-class C --default-priority N] [--apply]   (PC-182: a plan unless --apply)
@@ -449,11 +450,11 @@ def _task_project(a):
     return {"name": a.project, "repo": a.repo, "short": a.short or a.repo.split("/")[1]}
 
 
-def _task_cmd(a, fn, *args, run=None):
+def _task_cmd(a, fn, *args, run=None, **kw):
     proj = _task_project(a)
     if proj is None:
         return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
-    return _out(fn(proj, *args, **({"run": run} if run else {})))
+    return _out(fn(proj, *args, **kw, **({"run": run} if run else {})))
 
 
 def cmd_task_list(a, run=None):
@@ -504,6 +505,12 @@ def cmd_task_labels(a, run=None):
 
 def cmd_task_cancel(a, run=None):
     return _task_cmd(a, core_tasks.cancel_task, a.id, a.apply, run=run)
+
+
+def cmd_task_priority(a, run=None, log_action=None):
+    """PC-196: set the priority label P1, P2 or P3 by the owner or by the interactive agent on instruction (a dry run unless --apply)."""
+    return _task_cmd(a, core_tasks.set_priority, a.id, a.priority, a.apply, run=run, by=a.by, ref=a.ref,
+                     **({"log_action": log_action} if log_action else {}))
 
 
 def cmd_task_close(a, run=None):
@@ -590,6 +597,14 @@ def _add_task_parsers(sub):
     common(p)
     p.add_argument("--apply", action="store_true")
     p.set_defaults(func=cmd_task_labels)
+    p = t.add_parser("priority", help="set the priority label P1, P2 or P3 of a task up to WIP, replacing any other (a dry run unless --apply)")
+    common(p)
+    p.add_argument("id")
+    p.add_argument("priority", help="P1, P2 or P3")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--by", required=True, choices=("owner", "interactive"))
+    p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction in the feedback log, e.g. F-1262")
+    p.set_defaults(func=cmd_task_priority)
     for name, fn, text in (("cancel", cmd_task_cancel, "cancel a task and close its issue as not planned (a dry run unless --apply)"),
                            ("close", cmd_task_close, "close the issue of a merged task as completed (a dry run unless --apply)")):
         p = t.add_parser(name, help=text)
