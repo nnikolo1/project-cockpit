@@ -16,7 +16,7 @@ Rule applied (constitution, "A table needs a business case"): each table says wh
 | ~~`task.class`~~ | dropped: nothing but the gate read it | F-1555 |
 | `task.module` | text, no foreign key ("module is hard to define") | ERM v8 |
 | `task.priority`, `task.deadline` | priority 1 to 3; a deadline | ERM v8 |
-| `task_dependency` | `blocks` and `related` between two tasks (`related` in question, see C) | ERM v8 |
+| `task_dependency` | one row per blocker: `task1_id` blocks `task2_id`, primary key (`task1_id`, `task2_id`), the two differ; no `type` column: `related` is dropped (nothing read it) and with one kind of row the column has no reader | ERM v8, F-1556 |
 | `state` | a lookup: embryo, released, wip, unmerged, merged, failed, cancelled | F-1200 |
 | `actor` | a lookup: owner, interactive, worker; a null actor on a transition is the Dispatcher | F-1200 and the decision on `event.actor` |
 | `transition` | `id`, `from_state`, `to_state`, `actor` (nullable) | ERM v8 |
@@ -44,7 +44,7 @@ Rule applied (constitution, "A table needs a business case"): each table says wh
 ## C. Open (each needs one answer from the Owner)
 
 1. ~~`task.class`~~: **decided, dropped** (F-1555).
-2. **`task_dependency.type = related`**: nothing reads it. Keep, with a named reader, or drop?
+2. ~~`task_dependency.type = related`~~: **decided, dropped** (F-1556), and the `type` column with it.
 3. ~~The shape of the model table~~: **decided** (F-1550): `effort_level` is a separate lookup table, accepted by the owner "even though not all model versions support all effort levels"; there is no matrix table. See A.
 4. **`task_type` rows**: the set as above, `doc` or `documentation`, and whether a `decision` type is needed.
 5. **The migration**: keep the chain 0001 to 0005 or replace it with one baseline migration until the first live database exists.
