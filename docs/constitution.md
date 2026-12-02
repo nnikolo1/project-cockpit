@@ -74,6 +74,10 @@ A deployment to production is a task of type `deployment`. It is never assigned 
 
 A change to the ERM is not done until the code that reads and writes the changed tables is changed too and is in production; a migration task is filed together with the tasks for its readers and writers, and none is reported complete before the whole set is live (owner, 2026-12-02).
 
+## A table needs a business case (owner, 2026-12-02, constitutional standing rule)
+
+A database table is introduced only if there is a business case for it (owner, 2026-12-02: "To have a table for the sake of it does not make sense").
+
 ## Questions and requests for permission are clearly marked (owner, 2026-12-02, constitutional rule; all projects at all times)
 
 Every question to the Owner and every request for permission is clearly highlighted as such: it stands in its own line that begins with the word **Question:** or **Permission needed:**, names exactly what is asked and, where there are options, lists them. A question or a request for permission is never hidden in a statement of intent or an offer ("I'd do X unless you say otherwise", "if you want Y, say so"): what the assistant has decided it states and does; what it needs the Owner for it asks, marked. Vagueness in such a statement is a gross violation (owner, 2026-12-02).
