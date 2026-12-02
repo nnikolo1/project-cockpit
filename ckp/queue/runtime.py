@@ -373,7 +373,26 @@ class Runtime:
         if rc == 0:
             return
         log.info("starting the relay in the container on port %d", port)
-        rc, out = self.call("exec", "-d", self.cfg.name, "python3", relay_path, "--port", str(port),
-                            "--socket", "/run/proxy.sock")
+        rc, out = self.call("exec", "-d", self.cfg.name, *self._relay_cmd(relay_path))
         if rc:
             raise ContainerError(f"relay did not start: {out}")
+
+    def _relay_cmd(self, relay_path):
+        return ["python3", relay_path, "--port", str(self.cfg.relay_port), "--socket", "/run/proxy.sock"]
+
+    def relay_restart_command(self, relay_path):
+        """PC-188: the commands that restart the relay inside the container (stop it; start it as ensure_relay does)."""
+        c = self.cfg
+        return (f"{c.container} exec {c.name} pkill -f {relay_path}; "
+                f"{c.container} exec -d {c.name} {' '.join(self._relay_cmd(relay_path))}")
+
+    def relay_get(self, path, timeout=5):
+        """PC-188: GET `path` from inside the container at the relay's loopback address, the Workers' only path to the proxy; the body of
+        a 200 answer. Raises ContainerError when the request does not get one."""
+        code = ("import http.client as h;c=h.HTTPConnection('127.0.0.1',%d,timeout=%d);c.request('GET',%r);r=c.getresponse();"
+                "print(r.status);print(r.read().decode(errors='replace'))" % (self.cfg.relay_port, timeout, path))
+        rc, out = self.call("exec", self.cfg.name, "python3", "-c", code, timeout=timeout + 10)
+        status, _, body = (out or "").partition("\n")
+        if rc or status.strip() != "200":
+            raise ContainerError(f"GET {path} through the relay: {(out or '').strip()[-200:] or f'exit status {rc}'}")
+        return body
