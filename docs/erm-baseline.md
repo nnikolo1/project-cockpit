@@ -46,7 +46,7 @@ Rule applied (constitution, "A table needs a business case"): each table says wh
 1. ~~`task.class`~~: **decided, dropped** (F-1555).
 2. ~~`task_dependency.type = related`~~: **decided, dropped** (F-1556), and the `type` column with it.
 3. ~~The shape of the model table~~: **decided** (F-1550): `effort_level` is a separate lookup table, accepted by the owner "even though not all model versions support all effort levels"; there is no matrix table. See A.
-4. **`task_type` rows**: the set as above, `doc` or `documentation`, and whether a `decision` type is needed.
+4. ~~`task_type` rows~~: **decided** (F-1557): feature, bug, test, research, documentation, devops, question, deployment; the spelling is `documentation`; no `decision` type (an open question is a task of type `question`).
 5. **The migration**: keep the chain 0001 to 0005 or replace it with one baseline migration until the first live database exists.
 
 ## D. What changes in the code once this is approved
