@@ -15,6 +15,9 @@ rewritten to come back through the relay; a `Location` to another host is passed
 relay's own refusals carry the header `X-Package-Relay` (the reason), which tells them from the upstream's; the Workers' `fetch`
 (dispatcher/image/fetch) reads pages through it.
 What comes back is untrusted data. Web search needs no relay: the model service's own search runs inside /v1/messages.
+
+PC-188: `GET /health` is answered by the proxy itself, without the upstream: `ok <start time>` (ISO 8601, UTC, seconds), so that a
+request through the relay inside the container shows that it reaches this proxy (`ckp queue proxy restart` checks it after a restart).
 """
 import argparse
 import datetime as dt
@@ -46,6 +49,7 @@ PACKAGE_PASS = {"content-type", "content-length", "etag", "last-modified", "cach
 REWRITE_TYPES = ("text/", "application/json", "application/vnd.pypi.simple")
 REWRITE_LIMIT = 32 * 1024 * 1024       # a text answer (index page) larger than this is refused (502) rather than held in memory
 RECORD_VERSION = 1                    # PC-170: `v` of every usage line; lines without it are version 0 (no job, no model)
+HEALTH_PATH = "/health"                 # PC-188: answered by the proxy itself, `ok <start time>`
 
 
 def https_upstream(method, path, headers, body):
@@ -204,6 +208,8 @@ def refusal(status, headers, raw):
 
 
 def make_handler(token, workers, usage, upstream, state_path=None, package_hosts=setting_package_hosts, package_upstream=https_package):
+    started = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -266,10 +272,22 @@ def make_handler(token, workers, usage, upstream, state_path=None, package_hosts
                 self.wfile.write(chunk)
             self.wfile.flush()
 
+        def health(self):
+            body = f"ok {started}\n".encode()
+            self.send_response(200)
+            self.send_header("content-type", "text/plain")
+            self.send_header("content-length", str(len(body)))
+            self.send_header("connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            self.wfile.write(body)
+
         def handle_any(self):
             if self.path.startswith(PACKAGE_PREFIX):
                 return self.package()
             path = self.path.split("?", 1)[0]
+            if self.command == "GET" and path == HEALTH_PATH:
+                return self.health()
             body = self.rfile.read(int(self.headers.get("content-length") or 0))
             label = worker_label(self.headers, workers)
             if self.command != "POST" or path not in ALLOWED:

@@ -48,6 +48,16 @@ def post(sock, path, headers=None, method="POST"):
     return r.status, r.read()
 
 
+def test_health_is_answered_without_the_upstream(stack):
+    """PC-188: `GET /health` answers `ok <start time>`, no token needed, the upstream untouched; other methods are not health."""
+    sock, calls, *_ = stack
+    st, body = post(sock, "/health", method="GET")
+    word, started = body.decode().split()
+    assert st == 200 and word == "ok" and calls == []
+    assert datetime.datetime.fromisoformat(started) <= datetime.datetime.now(datetime.timezone.utc)
+    assert post(sock, "/health")[0] == 403 and calls == []
+
+
 def test_forwards_with_owner_credential_only(stack):
     sock, calls, _, usage, _ = stack
     st, body = post(sock, "/v1/messages?beta=true", {"Authorization": "Bearer dummy-a", "x-api-key": "dummy-a",

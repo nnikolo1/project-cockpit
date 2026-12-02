@@ -303,8 +303,10 @@ def cmd_queue_proxy_restart(a, probes=None):
         # the new proxy runs `python -m dispatcher.proxy` from this command's own code (the deployed release), as the job's PYTHONPATH does
         code = str(pathlib.Path(__file__).resolve().parents[1])
         os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (code, os.environ.get("PYTHONPATH")) if p)
-        probes = proxy_restart.real_probes(a.socket or str(root["socket"]), a.token_file, a.usage_file or str(root["usage"]), state,
-                                           a.image_workers or runtime.Config.image_workers)
+        sock = a.socket or str(root["socket"])
+        cfg = runtime.Config(area=str(root["area"]), socket=sock, container=a.container_tool, name=a.container_name)
+        probes = proxy_restart.real_probes(sock, a.token_file, a.usage_file or str(root["usage"]), state,
+                                           a.image_workers or runtime.Config.image_workers, runtime.Runtime(cfg), a.relay_path)
     action_log = a.action_log
     if a.apply and not action_log:
         try:
@@ -324,6 +326,9 @@ def _queue_parser(sub):
     p.add_argument("--socket", help="the proxy's socket (default: in the data root)")
     p.add_argument("--usage-file", help="the proxy's usage file (default: in the data root)")
     p.add_argument("--image-workers", type=int, help="the Worker users in the image (default: the runtime's)")
+    p.add_argument("--container-tool", default="container", help="the container tool, for the check through the relay (PC-188)")
+    p.add_argument("--container-name", default="cockpit-workers", help="the Workers' container (default: the Dispatcher's)")
+    p.add_argument("--relay-path", default="/opt/relay.py", help="the relay script inside the image, named when the relay needs a restart")
     p.add_argument("--apply", action="store_true")
     p.add_argument("--by", choices=("owner", "interactive"), help="required with --apply")
     p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction, e.g. F-1387")
