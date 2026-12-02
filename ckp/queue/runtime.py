@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from ckp.core import synopsis as syn
 from dispatcher import note as good_bye
 from ckp.queue.agent import ClaudeCode
+from ckp.queue.proxy import package_env
 
 log = logging.getLogger("dispatcher.runtime")
 
@@ -320,7 +321,8 @@ class Runtime:
         agent = agent or ClaudeCode()
         clone = self.clone_main(user, task_id, project)
         base = self.guest_dir(task_id, project)
-        env = dict(agent.env(user, f"http://127.0.0.1:{self.cfg.relay_port}", dummy_token(user)),
+        relay = f"http://127.0.0.1:{self.cfg.relay_port}"
+        env = dict(agent.env(user, relay, dummy_token(user)), **package_env(relay),   # PC-160: pip reads through the package relay
                    HOME=f"/home/{user}", TMPDIR=f"/home/{user}/.tmp", WORKER_TASK_ID=task_id, WORKER_OUTBOX=f"{base}/outbox")  # 4t: for the Stop hook
         prompt = INSTRUCTION.format(inbox=f"{base}/inbox", outbox=f"{base}/outbox", clone=clone)
         backstop = 2 * self.cfg.runaway_minutes * 60
