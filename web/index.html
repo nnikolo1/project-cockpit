@@ -1037,11 +1037,14 @@ function vActionLog(){
    +'</tbody></table></div></div>';
 }
 /* One setting of the settings module as a form, built from its definition entry (ADR 0024: label, description, unit, the page's bounds);
-   saved through the function of `ckp settings set`. Only the int fields the page offers today; the generic form is a later task. */
+   saved through the function of `ckp settings set`. The int fields and the lists (a text field, items separated by commas; PC-160) the page offers today;
+   the generic form is a later task. */
 function settingForm(fl,ro){
+  const list=String(fl.type||'').startsWith('list:'),show=v=>list?(v||[]).join(', '):(v==null?'':String(v));
   return '<form class="card" data-form="setting" data-key="'+esc(fl.key)+'" style="display:flex;flex-direction:column;gap:12px"><div class="field"><label for="g_'+esc(fl.key)+'">'+esc(fl.label)+(fl.unit?' ('+esc(fl.unit)+')':'')+'</label>'
-   +'<input id="g_'+esc(fl.key)+'" name="value" type="number" step="1"'+(fl.minimum!=null?' min="'+fl.minimum+'"':'')+(fl.maximum!=null?' max="'+fl.maximum+'"':'')+' value="'+esc(fl.value==null?'':String(fl.value))+'"'+(ro?' disabled':'')+'>'
-   +'<span class="muted" style="font-size:12px">'+esc(fl.description)+'.'+(fl.minimum!=null?' At least '+fl.minimum+'.':'')+(fl.maximum!=null?' Most '+fl.maximum+'.':'')+' Default '+esc(String(fl.default))+'.'+(fl.error?' '+esc(fl.error):'')+'</span></div>'
+   +(list?'<input id="g_'+esc(fl.key)+'" name="value" type="text" value="'+esc(show(fl.value))+'"'+(ro?' disabled':'')+'>'
+     :'<input id="g_'+esc(fl.key)+'" name="value" type="number" step="1"'+(fl.minimum!=null?' min="'+fl.minimum+'"':'')+(fl.maximum!=null?' max="'+fl.maximum+'"':'')+' value="'+esc(show(fl.value))+'"'+(ro?' disabled':'')+'>')
+   +'<span class="muted" style="font-size:12px">'+esc(fl.description)+'.'+(fl.minimum!=null?' At least '+fl.minimum+'.':'')+(fl.maximum!=null?' Most '+fl.maximum+'.':'')+' Default '+esc(list?(show(fl.default)||'empty'):String(fl.default))+'.'+(fl.error?' '+esc(fl.error):'')+'</span></div>'
    +(ro?'':'<div><button class="btn primary">Save</button></div>')+'</form>';
 }
 function vSettings(){

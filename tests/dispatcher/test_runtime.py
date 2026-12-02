@@ -293,6 +293,7 @@ def test_launch_command(tmp_path):
     assert cmd[-3:-1] == ["claude", "-p"]
     assert "CLAUDE_CONFIG_DIR=/home/worker1/.claude" in line
     assert "ANTHROPIC_BASE_URL=http://127.0.0.1:8089" in line
+    assert "PIP_INDEX_URL=http://127.0.0.1:8089/pkg/pypi.org/simple/" in line    # PC-160: pip reads through the package relay
     assert f"ANTHROPIC_AUTH_TOKEN={rt.dummy_token('worker1')}" in line
     assert "/area/T-5/inbox/task.md" in line and "/area/T-5/outbox/started" in line
     assert "goodbye.json" in line and "result.bundle" in line

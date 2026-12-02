@@ -7,6 +7,11 @@ subscription token, tells the Workers apart by their own dummy token and records
 The token is read from the file F (outside git); it is never logged or printed. PC-170: every usage line carries `job` (the job id of
 the Worker slot's current run, `<task>/<attempt>`, read from the Dispatcher's state file D at the request; null when not known), `model`
 (as the response, else the request, names it; null if absent) and `v` (the record version).
+
+PC-160, the package relay: `GET|HEAD /pkg/<host>/<path>` is fetched read-only from https://<host>/<path> when <host> is on the owner's
+allowlist, the setting `package_hosts` (empty by default, re-read at every request, so an empty or unreadable list passes nothing); any
+other method or host is refused. Links to listed hosts in a text answer (an index page) are rewritten to come back through the relay.
+What comes back is untrusted data. Web search needs no relay: the model service's own search runs inside /v1/messages.
 """
 import argparse
 import datetime as dt
@@ -14,6 +19,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler
@@ -29,7 +35,14 @@ SOCKET_PATH_LIMIT = 104
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 REFUSAL_STATUS = 429                   # PC-167: the vendor's rate-limit or quota-exhausted answer
 REFUSAL_ERROR = "rate_limit_error"     # the error type of that answer, whatever its status
-RECORD_VERSION = 1                     # PC-170: `v` of every usage line; lines without it are version 0 (no job, no model)
+PACKAGE_PREFIX = "/pkg/"                # PC-160: the package relay's path, /pkg/<host>/<path>
+READ_METHODS = {"GET", "HEAD"}
+HOST_NAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")   # a DNS name: no port, user or path
+RELAY_HOST = re.compile(r"[A-Za-z0-9.:\[\]-]+")    # the Host header the Worker sent, the base of rewritten links
+PACKAGE_PASS = {"content-type", "content-length", "etag", "last-modified", "cache-control", "location"}
+REWRITE_TYPES = ("text/", "application/json", "application/vnd.pypi.simple")
+REWRITE_LIMIT = 32 * 1024 * 1024       # a text answer (index page) larger than this is refused (502) rather than held in memory
+RECORD_VERSION = 1                    # PC-170: `v` of every usage line; lines without it are version 0 (no job, no model)
 
 
 def https_upstream(method, path, headers, body):
@@ -42,6 +55,41 @@ def https_upstream(method, path, headers, body):
         while chunk := r.read(1024):
             yield chunk
     return r.status, r.getheaders(), chunks()
+
+
+def https_package(method, host, path, headers):
+    """Default package upstream: a read of https://<host><path>; returns (status, [(k, v)], iterable of byte chunks)."""
+    c = http.client.HTTPSConnection(host, timeout=60)
+    c.request(method, path, headers=headers)
+    r = c.getresponse()
+
+    def chunks():
+        while chunk := r.read(65536):
+            yield chunk
+    return r.status, r.getheaders(), chunks()
+
+
+def setting_package_hosts():
+    """The owner's allowlist, the setting `package_hosts`, read now; an empty set when it cannot be read (fail closed)."""
+    try:
+        from ckp.settings import service   # late: the proxy needs the settings only for the relay
+        r = service.get("package_hosts")
+        return {h.lower() for h in r["data"]["value"]} if r["ok"] else set()
+    except Exception:   # noqa: BLE001 - whatever goes wrong, nothing passes
+        log.exception("package_hosts unreadable: the package relay passes nothing")
+        return set()
+
+
+def package_env(base_url):
+    """The environment that points a Worker's package managers at the relay (pip is the one in the image)."""
+    return {"PIP_INDEX_URL": f"{base_url}{PACKAGE_PREFIX}pypi.org/simple/", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+
+
+def rewrite_links(data, hosts, base):
+    """`https://<host>/` of every listed host becomes `<base><host>/`, so that a link in an index page comes back through the relay."""
+    for h in sorted(hosts):
+        data = data.replace(f"https://{h}/".encode(), f"{base}{h}/".encode())
+    return data
 
 
 def worker_label(headers, workers):
@@ -152,7 +200,7 @@ def refusal(status, headers, raw):
     return {"status": status, **({"error": error} if error else {}), **({"retry_after": retry} if retry else {})}
 
 
-def make_handler(token, workers, usage, upstream, state_path=None):
+def make_handler(token, workers, usage, upstream, state_path=None, package_hosts=setting_package_hosts, package_upstream=https_package):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -167,7 +215,55 @@ def make_handler(token, workers, usage, upstream, state_path=None):
             self.end_headers()
             self.close_connection = True
 
+        def package(self):
+            """PC-160: a read of a listed package host; refused: another method (405), a host not on the list (403)."""
+            host, _, rest = self.path[len(PACKAGE_PREFIX):].partition("/")
+            host = host.lower()
+            if self.command not in READ_METHODS:
+                log.warning("package relay refused %s %s: not a read", self.command, host[:100])
+                return self._reply(405)
+            hosts = package_hosts()
+            if not HOST_NAME.fullmatch(host) or host not in hosts:
+                log.warning("package relay refused %s %s: not on the allowlist", self.command, host[:100])
+                return self._reply(403)
+            sent = self.headers.get("host") or ""
+            base = f"http://{sent if RELAY_HOST.fullmatch(sent) else '127.0.0.1'}{PACKAGE_PREFIX}"
+            h = {"User-Agent": "cockpit-package-relay", "Accept": self.headers.get("accept") or "*/*", "Accept-Encoding": "identity"}
+            try:
+                status, resp_headers, chunks = package_upstream(self.command, host, "/" + rest, h)
+            except OSError as e:
+                log.warning("package relay upstream failed %s: %s", host, type(e).__name__)
+                return self._reply(502)
+            ctype = next((v for k, v in resp_headers if k.lower() == "content-type"), "")
+            body = None
+            if self.command == "GET" and ctype.lower().startswith(REWRITE_TYPES):
+                body = bytearray()
+                for chunk in chunks:
+                    body += chunk
+                    if len(body) > REWRITE_LIMIT:
+                        log.warning("package relay: text answer of %s above %d bytes", host, REWRITE_LIMIT)
+                        return self._reply(502)
+                body = rewrite_links(bytes(body), hosts, base)
+            log.info("%s %s %s%s (package relay)", status, self.command, host, ("/" + rest)[:200])
+            self.send_response(status)
+            for k, v in resp_headers:
+                k = k.lower()
+                if k in PACKAGE_PASS and not (k == "content-length" and body is not None):
+                    self.send_header(k, rewrite_links(v.encode(), hosts, base).decode() if k == "location" else v)
+            if body is not None:
+                self.send_header("content-length", str(len(body)))
+            self.send_header("connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            if self.command == "HEAD":
+                return
+            for chunk in [body] if body is not None else chunks:
+                self.wfile.write(chunk)
+            self.wfile.flush()
+
         def handle_any(self):
+            if self.path.startswith(PACKAGE_PREFIX):
+                return self.package()
             path = self.path.split("?", 1)[0]
             body = self.rfile.read(int(self.headers.get("content-length") or 0))
             label = worker_label(self.headers, workers)
@@ -209,7 +305,7 @@ def make_handler(token, workers, usage, upstream, state_path=None):
                 log.warning("refused POST %s worker=%s job=%s: %s", path, label, job, r)
                 usage.add(label, {}, ratelimit_headers(resp_headers), refused=r, job=job, model=model)
 
-        do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = handle_any
+        do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = handle_any
 
     return H
 
@@ -222,12 +318,13 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         return r, ("unix", 0)
 
 
-def make_server(socket_path, token, workers, usage, upstream=https_upstream, state_path=None):
+def make_server(socket_path, token, workers, usage, upstream=https_upstream, state_path=None, package_hosts=setting_package_hosts,
+                package_upstream=https_package):
     if len(socket_path.encode()) >= SOCKET_PATH_LIMIT:
         raise ValueError("socket path must be shorter than %d bytes" % SOCKET_PATH_LIMIT)
     if os.path.exists(socket_path):
         os.unlink(socket_path)
-    srv = Server(socket_path, make_handler(token, workers, usage, upstream, state_path))
+    srv = Server(socket_path, make_handler(token, workers, usage, upstream, state_path, package_hosts, package_upstream))
     os.chmod(socket_path, 0o600)
     return srv
 

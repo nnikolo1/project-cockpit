@@ -15,7 +15,7 @@ from ckp import settings as settings_module
 from ckp.settings import definition as settings_definition, service as settings_service
 log = logging.getLogger("cockpit")
 
-PAGE_KEYS = ("quota_interval_minutes", "token_inputs_interval_minutes")   # the settings the page edits today; a generic form for every definition entry is a later task
+PAGE_KEYS = ("quota_interval_minutes", "token_inputs_interval_minutes", "package_hosts")   # the settings the page edits today; a generic form for every definition entry is a later task
 
 
 def field(key, scope=None, name=None):
@@ -34,8 +34,12 @@ def save_setting(p, form):
     key = str(form.get("key") or "")
     if key not in PAGE_KEYS:
         return settings_service._result(False, error=f"the page does not edit the setting {key!r}")
+    text = str(form.get("value", "")).strip()
     try:
-        value = settings_service.parse(key, str(form.get("value", "")).strip())
+        if settings_definition.BY_KEY[key]["type"].startswith("list:") and not text.startswith("["):
+            value = text.replace(",", " ").split()   # the page's text field: the items separated by commas or blanks
+        else:
+            value = settings_service.parse(key, text)
     except ValueError as e:
         return settings_service._result(False, error=str(e))
     from ckp.api import queue as api_queue   # late, as in the service: the queue API imports this group's neighbours
