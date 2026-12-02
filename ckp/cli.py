@@ -17,7 +17,7 @@
     ckp task file ... [--priority N] [--blocked-by ID ...]   (database store only)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
     ckp task import --project P --db FILE [--repo OWNER/NAME --short S] [--by owner|interactive]
-                    [--default-type T --default-class C --default-priority N] [--apply]   (PC-182: a plan unless --apply)
+                    [--default-type T --default-priority N] [--apply]   (PC-182: a plan unless --apply)
     ckp queue proxy restart --token-file F [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-174)
     ckp queue image rebuild [--rollback] [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-189)
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
@@ -458,7 +458,7 @@ def cmd_cutover(a, ad=None, launchctl=None):
         by, ref = (body.get("plan") or {}).get("by"), (body.get("plan") or {}).get("ref")
     ad = ad or live.Live(by=by or "owner", ref=ref, action_log=a.action_log)
     if a.sub == "plan":
-        defaults = {"type": a.default_type, "class": a.default_class, "priority": a.default_priority}
+        defaults = {"type": a.default_type, "priority": a.default_priority}
         release = {"project": a.release_project, "tag": a.release} if a.release else None
         return _out(cutover.plan(ad, a.out, a.apply, names=a.projects or None, db=a.db, by=a.by, ref=a.ref, defaults=defaults,
                                  release=release))
@@ -490,7 +490,6 @@ def _cutover_parser(sub):
     p.add_argument("--release", help="the release tag that carries the consumers of task_store (checked at go/no-go)")
     p.add_argument("--release-project", default="project-cockpit", help="the project whose live release is checked")
     p.add_argument("--default-type")
-    p.add_argument("--default-class", choices=("must", "nice"))
     p.add_argument("--default-priority", type=int, choices=(1, 2, 3))
     common(p)
     p = cs.add_parser("approve", help="the owner's approval of a plan by its digest (<plan>.approved)")
@@ -649,7 +648,7 @@ def cmd_task_import(a, run=None, now=None):
     if proj is None:
         return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
     proj = dict(proj, short=proj.get("short") or a.short)
-    defaults = {"type": a.default_type, "class": a.default_class, "priority": a.default_priority}
+    defaults = {"type": a.default_type, "priority": a.default_priority}
     return _out(legacy_import.run_import(proj, a.db, apply=a.apply, by=a.by, defaults=defaults, now=now, run=run))
 
 
@@ -738,7 +737,6 @@ def _add_task_parsers(sub):
     p.add_argument("--db", required=True, help="the workflow database file")
     p.add_argument("--by", default="interactive", choices=("owner", "interactive"), help="the actor of the import's writes")
     p.add_argument("--default-type", help="the type of the tasks that lack one (named by the owner; no default is proposed)")
-    p.add_argument("--default-class", choices=("must", "nice"), help="the class of the tasks that lack one")
     p.add_argument("--default-priority", type=int, choices=(1, 2, 3), help="the priority of the tasks that lack one")
     p.add_argument("--apply", action="store_true", help="back up the database, write, re-read and compare the counts")
     p.set_defaults(func=cmd_task_import)

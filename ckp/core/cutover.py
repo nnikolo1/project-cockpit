@@ -269,7 +269,7 @@ def verify(conn, ad, records):
         have = set(conn.execute("SELECT task_id, parent_id FROM task WHERE project_id=? AND parent_id IS NOT NULL", (pid,)))
         bad += [f"{pid}: parent of {a} ({b}) missing" for a, b in sorted(parents - have)]
         blocks = {(f"{pid}-{b}", f"{pid}-{r['number']}") for r in recs for b in r["blocked_by"] if b in nums}
-        have = set(conn.execute("SELECT task1_id, task2_id FROM task_dependency WHERE type='blocks'"))
+        have = set(conn.execute("SELECT task1_id, task2_id FROM task_dependency"))
         bad += [f"{pid}: {a} blocks {b} missing" for a, b in sorted(blocks - have)]
         legacy = sorted(f"{pid}-{r['number']}" for r in recs if r["stage"] == "released")
         for source, got in ad.probe(conn, pid).items():

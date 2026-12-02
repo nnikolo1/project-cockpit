@@ -8,7 +8,11 @@ plan; the counts, the verification after apply and a second run compare against 
 `plan()` is pure: it maps every open legacy record onto a task row, a creation event and the transitions, and lists every guess. A dry run
 reads the database read-only (or a fresh in-memory one when the file is missing) and changes nothing. `apply_plan()` writes through
 the gate only, after a dated backup of the database file; the gate's refusals stand. Comments, and with them the old analysis
-markers, are not imported."""
+markers, are not imported.
+
+The baseline ERM (docs/erm-baseline.md, PC-203): a blocker becomes a row of `task_dependency` (task1 blocks task2); the legacy
+`must`/`nice` labels (no `class`, F-1555) and `related` links (F-1556) are not carried, and the plan counts what is dropped; no
+request levels (`task.model`, `task.effort_level`) are carried from the legacy labels: they stay null, the policy default."""
 import collections
 import datetime as dt
 import logging
@@ -27,7 +31,7 @@ SHIFT_DAYS = 8             # an old embryo's creation is set to the import minus
 CREATED = "legacy created {}"   # the marker in the creation detail that makes a second run skip the task
 ANALYSIS_NOTE = ("The old analysis markers (comments) are not imported: every open embryo starts as not analysed; "
                  "the analyses are recorded anew through the gate.")
-FIELDS = ("type", "class", "priority")
+FIELDS = ("type", "priority")
 
 
 def _iso(t):
@@ -110,7 +114,7 @@ def _row(rec, project_id, defaults, guesses, lacking, known_types):
     elif t is not None and t not in known_types:
         guesses.append(f"{task_id}: label type:{t} has no task type; treated as lacking a type")
         t = None
-    row = {"type": t, "class": rec["class"], "priority": rec["priority"]}
+    row = {"type": t, "priority": rec["priority"]}
     missing = [k for k in FIELDS if row[k] is None]
     if missing:
         lacking.append({"task_id": task_id, "lacks": missing})
@@ -121,7 +125,7 @@ def _row(rec, project_id, defaults, guesses, lacking, known_types):
 def plan(records, project, conn, by="interactive", defaults=None, now=None):
     """The import plan of one project's legacy records against an open (read) connection. Pure apart from reading `conn`.
     records: all of them (read_legacy(open_only=False)) or the open ones only; the closed ones are left out and counted, and the links
-    of an open task to them are dropped and listed. project: {"short", "name", "repo"}; defaults: {"type", "class", "priority"} named by
+    of an open task to them are dropped and listed. project: {"short", "name", "repo"}; defaults: {"type", "priority"} named by
     the owner (None where not given)."""
     records, closed = legacy_tasks.split_open(records)
     closed_numbers = {r["number"] for r in closed}
@@ -166,14 +170,18 @@ def plan(records, project, conn, by="interactive", defaults=None, now=None):
                           transitions=_history(rec, task_id, g, by, guesses)))
     exists = conn.execute("SELECT name, repo FROM project WHERE id=?", (pid,)).fetchone()
     needed = [k for k in FIELDS if any(k in x["lacks"] for x in lacking) and k not in defaults]
-    bad = [f"--default-{k} {v!r}" for k, v in defaults.items() if not (
-        v in known_types if k == "type" else v in ("must", "nice") if k == "class" else v in (1, 2, 3))]
+    bad = [f"--default-{k} {v!r}" for k, v in defaults.items() if not (v in known_types if k == "type" else v in (1, 2, 3))]
     return {
         "project": pid, "repo": project["repo"], "by": by, "import_time": _iso(now),
         "add_project": exists is None,
         "counts": {"tasks": len(records), "by_state": legacy_tasks.stage_counts(records),
                    "blocked_by": sum(len(r["blocked_by"]) for r in records), "parents": sum(r["parent"] is not None for r in records),
-                   "to_write": len(tasks), "present": len(present), "closed_left_out": len(closed)},
+                   "to_write": len(tasks), "present": len(present), "closed_left_out": len(closed),
+                   "related_dropped": sum(len(r.get("related") or ()) for r in records),
+                   "must_dropped": sum(r.get("class") == "must" for r in records),
+                   "nice_dropped": sum(r.get("class") == "nice" for r in records)},
+        "not_carried": (f"{pid}: not carried (baseline ERM): the legacy related links and the must/nice labels;"
+                        " no request levels (the model and the effort stay null, the policy default)"),
         "left_out": f"{len(closed)} closed task(s) of {pid} left out: only the open tasks are migrated",
         "closed_links_dropped": dropped,
         "guesses": guesses + [f"actor of the imported moves: {by} where the transition allows it, else the Dispatcher"
@@ -227,7 +235,7 @@ def apply_plan(conn, p, project):
             return refused
     filed = set()
     for t in p["tasks"]:
-        if gate(t["task_id"], W.file_task(conn, p["project"], t["title"], t["description"], t["type"], t["class"], t["priority"], by,
+        if gate(t["task_id"], W.file_task(conn, p["project"], t["title"], t["description"], t["type"], t["priority"], by,
                                           module=t["module"], deadline=t["deadline"], number=t["number"], at=t["created"]["at"],
                                           detail=t["created"]["detail"])):
             filed.add(t["task_id"])
@@ -235,7 +243,7 @@ def apply_plan(conn, p, project):
         if t["task_id"] in filed and t["parent"]:
             gate(f"{t['task_id']} parent", W.edit_task(conn, t["task_id"], by, parent=t["parent"]))
         for b in t["blocked_by"] if t["task_id"] in filed else ():
-            gate(f"{b} blocks {t['task_id']}", W.add_dependency(conn, b, t["task_id"], "blocks", by))
+            gate(f"{b} blocks {t['task_id']}", W.add_dependency(conn, b, t["task_id"], by))
     for t in p["tasks"]:
         for s in t["transitions"] if t["task_id"] in filed else ():
             if not gate(f"{t['task_id']} {s['frm']} -> {s['to']}", W.move(conn, t["task_id"], s["to"], s["actor"], s["detail"], s["at"])):

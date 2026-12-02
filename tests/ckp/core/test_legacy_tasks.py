@@ -56,7 +56,7 @@ class Run:
 
 def base(number, **kw):
     return {**dict(number=number, title=f"[PC-{number}] title {number}", description=BODY, state="open", stage="embryo", type=None, module=None,
-                   priority=None, deadline=None, parent=None, blocked_by=[], author=None, created_at=f"2026-11-{number:02d}T08:00:00Z",
+                   priority=None, deadline=None, parent=None, blocked_by=[], related=[], author=None, created_at=f"2026-11-{number:02d}T08:00:00Z",
                    closed_at=None, state_reason=None, events=[]), "class": None, **kw}
 
 

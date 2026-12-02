@@ -14,7 +14,7 @@ def db(tmp_path):
     conn = taskdb.open_db(tmp_path / "w.db")
     conn.execute("INSERT INTO project VALUES ('PC', 'cockpit', 'owner/cockpit')")
     for _ in range(3):
-        assert W.file_task(conn, "PC", "a title", "a text", "feature", "must", 2, actor="owner", at="2026-12-01T00:00:00Z")["ok"]
+        assert W.file_task(conn, "PC", "a title", "a text", "feature", 2, actor="owner", at="2026-12-01T00:00:00Z")["ok"]
     yield conn
     conn.close()
 
@@ -60,12 +60,48 @@ def test_dry_run_changes_nothing(db):
     assert [j["job_id"] for j in plan["jobs_to_add"]] == ["PC-1/1"] and plan["readings_to_add"] == {"statusline": 1}
 
 
+LEVELLED = [ev("10:00:00", "PC-1", "launched", worker="worker1", model="claude-opus-5-5", effort_level="xhigh"),
+            ev("11:00:00", "PC-1", "unmerged", model="claude-opus-5-5", effort_level="xhigh")]
+
+
 def test_an_unknown_model_is_listed_then_registered_with_the_job(db):
-    plan = run(db, PLOG, USAGE)
-    assert plan["models_to_register"] == ["m2"] and W.models(db)["data"] == []
-    run(db, PLOG, USAGE, apply=True)
-    assert W.models(db)["data"] == [{"id": "m2", "level": None, "family": "unknown", "retired": 0}]
-    assert run(db, PLOG, USAGE)["models_to_register"] == []
+    plan = run(db, LEVELLED, USAGE)
+    assert plan["models_to_register"] == ["claude-opus-5-5"] and W.models(db)["data"] == []
+    run(db, LEVELLED, USAGE, apply=True)
+    assert W.models(db)["data"] == [{"name": "claude-opus-5-5", "retired": 0}]
+    assert run(db, LEVELLED, USAGE)["models_to_register"] == []
+
+
+def test_a_run_with_its_levels_is_written_with_them_not_as_an_import(db):
+    plan = run(db, LEVELLED, USAGE, apply=True)
+    assert (plan["jobs_with_levels"], plan["jobs_without_levels"], plan["jobs_with_one_level"]) == (1, 0, 0)
+    assert plan["jobs_to_add"][0]["imported"] is False
+    j = W.jobs(db, "PC-1")["data"][0]
+    assert (j["model"], j["effort_level"]) == ("claude-opus-5-5", "xhigh")
+
+
+def test_an_old_run_without_levels_is_an_import_with_nulls_whatever_model_the_usage_lines_name(db):
+    plan = run(db, PLOG, USAGE, apply=True)
+    assert (plan["jobs_with_levels"], plan["jobs_without_levels"], plan["jobs_with_one_level"]) == (0, 1, 0)
+    assert plan["jobs_to_add"][0]["imported"] is True and plan["models_to_register"] == []
+    j = W.jobs(db, "PC-1")["data"][0]
+    assert (j["model"], j["effort_level"]) == (None, None) and W.models(db)["data"] == []
+
+
+def test_the_levels_of_the_launch_come_first_and_the_end_fills_a_gap(db):
+    plog = [ev("08:00:00", "PC-1", "launched", worker="worker1", model="m-a"), ev("08:30:00", "PC-1", "unmerged", model="m-b",
+                                                                                 effort_level="high"),
+            ev("09:00:00", "PC-2", "launched", worker="worker2", effort_level="low"), ev("09:30:00", "PC-2", "failed", reason="x")]
+    plan = run(db, plog, [use("07:00:00"), use("12:00:00")], apply=True)
+    assert (plan["jobs_with_levels"], plan["jobs_without_levels"], plan["jobs_with_one_level"]) == (1, 0, 1)
+    assert [(j["model"], j["effort_level"]) for j in W.jobs(db, "PC-1")["data"]] == [("m-a", "high")]
+    assert [(j["model"], j["effort_level"]) for j in W.jobs(db, "PC-2")["data"]] == [(None, "low")]   # one level only: an import
+
+
+def test_an_unknown_effort_is_refused_by_the_gate(db):
+    plog = [ev("10:00:00", "PC-1", "launched", worker="worker1", model="m", effort_level="turbo"), ev("11:00:00", "PC-1", "unmerged")]
+    r = U.ingest(db, [("plog", jl(*plog))], [("usage", jl(*USAGE))], [("quota", "")], apply=True)
+    assert not r["ok"] and "PC-1/1" in r["error"] and db.execute("SELECT count(*) FROM job").fetchone()[0] == 0
 
 
 def test_run_summed_from_its_window_only(db):
@@ -73,7 +109,7 @@ def test_run_summed_from_its_window_only(db):
     assert plan["runs_found"] == 1
     j = W.jobs(db, "PC-1")["data"][0]
     assert (j["requests"], j["input_tokens"], j["output_tokens"], j["cache_creation_tokens"], j["cache_read_tokens"]) == (3, 12, 24, 36, 48)
-    assert (j["worker"], j["outcome"], j["model"], j["attempt"]) == ("worker1", "unmerged", "m2", 1)
+    assert (j["worker"], j["outcome"], j["attempt"]) == ("worker1", "unmerged", 1)
     assert (j["started_at"], j["ended_at"]) == ("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")
 
 
@@ -114,12 +150,15 @@ def test_outcome_mapping(state, reason, want):
 def test_idempotent(db):
     quota = [{"ts": "2026-12-01T10:00:00+00:00", "five_hour": {"used_percentage": 5, "resets_at": 1}, "seven_day": {"used_percentage": 9, "resets_at": 2}}]
     usage = USAGE + [use("10:50:00", ratelimit=rl("0.30", "1700000000"))]
-    first = run(db, PLOG, usage, quota, apply=True)
+    plog = PLOG + [ev("10:05:00", "PC-2", "launched", worker="worker2", model="m", effort_level="high"), ev("10:45:00", "PC-2", "unmerged")]
+    first = run(db, plog, usage, quota, apply=True)
     assert first["readings_to_add"] == {"statusline": 2, "proxy": 2}
+    assert (first["jobs_with_levels"], first["jobs_without_levels"]) == (1, 1)
     before = dump(db)
-    again = run(db, PLOG, usage, quota, apply=True)
+    again = run(db, plog, usage, quota, apply=True)
     assert dump(db) == before
-    assert again["jobs_to_add"] == [] and again["jobs_present"] == ["PC-1/1"]
+    assert again["jobs_to_add"] == [] and again["jobs_present"] == ["PC-2/1", "PC-1/1"]   # in the order of their ends
+    assert (again["jobs_with_levels"], again["jobs_without_levels"], again["jobs_with_one_level"]) == (0, 0, 0)
     assert again["readings_to_add"] == {} and again["readings_present"] == 4
 
 

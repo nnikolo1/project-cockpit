@@ -15,7 +15,7 @@ from tests.ckp.core.test_legacy_tasks import NODES, T1, T2, T3, Run, ev, node
 
 PROJECT = {"name": "cp", "repo": "own/cockpit", "short": "PC"}
 NOW = "2026-12-02T12:00:00Z"
-DEFAULTS = {"type": "feature", "class": "must", "priority": 2}
+DEFAULTS = {"type": "feature", "priority": 2}
 
 
 def young(number, labels=(), days=3, **kw):
@@ -78,7 +78,9 @@ def test_dry_run_changes_nothing_and_shows_the_plan(db, tmp_path):
     assert r["data"]["closed_links_dropped"] == []
     assert r["data"]["project"] == "PC" and r["data"]["add_project"] is True
     assert "not analysed" in r["data"]["analysis"]
-    assert r["data"]["defaults_needed"] == ["type", "class", "priority"]
+    assert r["data"]["defaults_needed"] == ["type", "priority"]
+    assert (c["must_dropped"], c["nice_dropped"], c["related_dropped"]) == (3, 1, 0)   # PC-2, PC-13, PC-15 must; PC-9 nice
+    assert r["data"]["not_carried"].startswith("PC: not carried (baseline ERM)")
 
 
 def test_dry_run_on_a_missing_database_creates_nothing(tmp_path):
@@ -103,21 +105,22 @@ def test_every_guessed_mapping_is_one_line(db):
     assert any(line.startswith("actor of the imported moves: interactive") for line in g)
     assert len(g) == len(expected) + 1
     lacking = {x["task_id"]: x["lacks"] for x in imp(db, nodes)["data"]["lacking"]}
-    assert lacking["PC-5"] == ["type", "class", "priority"] and lacking["PC-3"] == ["class", "priority"]
+    assert lacking["PC-5"] == ["type", "priority"] and lacking["PC-3"] == ["priority"]
 
 
-def test_a_task_lacking_type_class_or_priority_blocks_apply_until_the_defaults_are_named(db, tmp_path):
+def test_a_task_lacking_type_or_priority_blocks_apply_until_the_defaults_are_named(db, tmp_path):
     before = dump(db)
     r = imp(db, apply=True, defaults={"type": "feature"})
-    assert not r["ok"] and "--default-class --default-priority" in r["error"]
+    assert not r["ok"] and "lack priority: name the default(s) with --default-priority" in r["error"]
     assert dump(db) == before and not [p for p in tmp_path.iterdir() if ".backup-" in p.name]
-    r = imp(db, apply=True, defaults={"type": "nope", "class": "must", "priority": 2})
+    r = imp(db, apply=True, defaults={"type": "nope", "priority": 2})
     assert not r["ok"] and "not a valid default" in r["error"] and dump(db) == before
     r = imp(db, apply=True)
     assert r["ok"], r["error"]
     t1, t13 = task(db, "PC-1"), task(db, "PC-13")
-    assert (t1["type"], t1["class"], t1["priority"]) == ("feature", "must", 2)       # the defaults
-    assert (t13["type"], t13["class"], t13["priority"]) == ("bug", "must", 1)        # its own
+    assert (t1["type"], t1["priority"]) == ("feature", 2) and "class" not in t1   # the defaults; no class
+    assert (t13["type"], t13["priority"]) == ("bug", 1)        # its own; its must label is not carried
+    assert (t13["model"], t13["effort_level"]) == (None, None)    # no request levels: the policy default
     assert task(db, "PC-8")["type"] == "question" and task(db, "PC-15")["type"] == "documentation"
 
 
@@ -148,7 +151,7 @@ def test_closed_links_are_not_written_and_the_open_task_is_not_blocked(db):
     assert r["data"]["refused"] == [] and r["data"]["differences"] == []
     assert task(db, "PC-9")["parent_id"] is None and task(db, "PC-11")["parent_id"] == "PC-3"
     deps = task(db, "PC-10")["dependencies"]
-    assert {(d["task1_id"], d["task2_id"], d["type"]) for d in deps} == {("PC-3", "PC-10", "blocks")}
+    assert deps == [{"task1_id": "PC-3", "task2_id": "PC-10"}]
     with sqlite3.connect(db) as c:
         assert c.execute("SELECT count(*) FROM task WHERE task_id IN ('PC-2', 'PC-4')").fetchone()[0] == 0
     second = imp(db, CLOSED_LINKS, apply=True)
@@ -167,6 +170,25 @@ def test_the_plan_of_the_open_records_alone_is_the_same(db):
     assert only_open["counts"]["closed_left_out"] == 0       # given only the open set, it cannot know of the closed ones
     # without the closed set a link to a closed task is not a task of PC: dropped as well, as a guess
     assert "PC-9: parent #2 is not a task of PC; the link is dropped" in only_open["guesses"]
+
+
+def test_related_links_and_class_labels_are_counted_per_project_and_not_written(db):
+    def rec(n, **kw):
+        return {"number": n, "title": f"t{n}", "description": "", "state": "open", "stage": "embryo", "type": "bug", "class": None,
+                "module": None, "priority": 2, "deadline": None, "parent": None, "blocked_by": [], "related": [], "author": None,
+                "created_at": "2026-12-01T08:00:00Z", "closed_at": None, "state_reason": None, "events": [], **kw}
+    records = [rec(1, related=[2, 3], **{"class": "must"}), rec(2, related=[1], blocked_by=[1], **{"class": "nice"}),
+               rec(3, state="closed", stage="merged", related=[1], **{"class": "must"})]   # closed: left out, not counted
+    c = conn_of(db)
+    try:
+        p = LI.plan(records, PROJECT, c, now=NOW)
+        assert {k: p["counts"][k] for k in ("related_dropped", "must_dropped", "nice_dropped")} == {
+            "related_dropped": 3, "must_dropped": 1, "nice_dropped": 1}
+        assert all("class" not in t and "related" not in t for t in p["tasks"])
+        assert LI.apply_plan(c, p, PROJECT) == []
+        assert c.execute("SELECT task1_id, task2_id FROM task_dependency").fetchall() == [("PC-1", "PC-2")]   # only the blocker
+    finally:
+        c.close()
 
 
 # --- apply
@@ -224,11 +246,11 @@ def test_numbers_fields_dependencies_and_parents(db):
     assert (t2["module"], t2["state"], t2["title"]) == ("taskqueue", "released", "[PC-2] title 2")
     assert task(db, "PC-11")["deadline"] == "2026-12-24" and task(db, "PC-9")["parent_id"] == "PC-2"
     deps = task(db, "PC-10")["dependencies"]
-    assert {(d["task1_id"], d["task2_id"], d["type"]) for d in deps} == {("PC-2", "PC-10", "blocks"), ("PC-3", "PC-10", "blocks")}
+    assert deps == [{"task1_id": "PC-2", "task2_id": "PC-10"}, {"task1_id": "PC-3", "task2_id": "PC-10"}]   # task1 blocks task2
     assert task(db, "PC-10")["blocked"] is True
     c = conn_of(db)
     try:
-        assert W.file_task(c, "PC", "new", "", "bug", "must", 2, "owner")["data"]["task_id"] == "PC-16"   # highest plus one
+        assert W.file_task(c, "PC", "new", "", "bug", 2, "owner")["data"]["task_id"] == "PC-16"   # highest plus one
         assert c.execute("SELECT * FROM project").fetchall() == [("PC", "cp", "own/cockpit")]
         assert c.execute("SELECT count(*) FROM analysis").fetchone()[0] == 0      # the old markers are not imported
     finally:
@@ -258,7 +280,7 @@ def test_a_task_closed_since_the_first_run_is_left_alone_by_the_second(db):
 def test_a_different_task_with_the_same_id_aborts_before_writing(db, tmp_path):
     c = conn_of(db)
     c.execute("INSERT INTO project VALUES ('PC', 'cp', 'own/cockpit')")
-    assert W.file_task(c, "PC", "other", "", "bug", "must", 2, "owner", number=3)["ok"]
+    assert W.file_task(c, "PC", "other", "", "bug", 2, "owner", number=3)["ok"]
     c.close()
     before = dump(db)
     r = imp(db, apply=True)
@@ -310,7 +332,7 @@ def test_command_plan_then_apply(db, capsys):
     assert code == 0 and out["data"]["applied"] is False
     code, out = cli_run(["--db", str(db), "--apply"], ALL, capsys)
     assert code == 1 and "--default-type" in out["error"]
-    code, out = cli_run(["--db", str(db), "--apply", "--by", "owner", "--default-type", "feature", "--default-class", "nice",
+    code, out = cli_run(["--db", str(db), "--apply", "--by", "owner", "--default-type", "feature",
                          "--default-priority", "3"], ALL, capsys)
     assert code == 0 and out["data"]["applied"] is True and out["data"]["differences"] == []
-    assert task(db, "PC-1")["class"] == "nice" and history(db, "PC-2")[1]["actor"] == "owner"
+    assert task(db, "PC-1")["priority"] == 3 and history(db, "PC-2")[1]["actor"] == "owner"
