@@ -101,9 +101,10 @@ def test_comment_refusals():
     assert run.calls == []
 
 
-def test_no_cancel_or_priority_function_and_release_only_as_release_task():
-    """Owner, 2026-11-28: the interactive agent may release (a clear embryo); cancelling and priority stay the owner's."""
-    assert not [n for n in dir(T) if "priority" in n]
+def test_release_cancel_and_priority_each_only_as_its_one_function():
+    """Owner, 2026-11-28: the interactive agent may release (a clear embryo). Owner, 2026-12-02 (replaces "priority stays the owner's"):
+    the priority is set by the owner or by the interactive agent on the owner's instruction, only through `set_priority` (PC-196)."""
+    assert [n for n in dir(T) if "priority" in n.lower()] == ["PRIORITY_STAGES", "set_priority"]
     assert [n for n in dir(T) if "release" in n] == ["release_task"]
     assert [n for n in dir(T) if "cancel" in n] == ["cancel_task"]
 

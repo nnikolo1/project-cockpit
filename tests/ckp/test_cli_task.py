@@ -137,3 +137,30 @@ def test_labels_dry_run_and_apply(capsys):
     assert code == 0 and len(out["data"]["missing"]) == 8 and not any(c[:3] == ["gh", "label", "create"] for c in run.calls)
     code, out = run_cli(["task", "labels", *LBASE, "--apply"], run, capsys)
     assert code == 0 and len(out["data"]["created"]) == 8 and len(run.labels) == 8
+
+
+# --- the priority (PC-196)
+def test_priority_dry_run_apply_and_refusals(capsys):
+    lines = []
+    run = Run([node(5, ["released", "P3"])])
+
+    def go(*extra):
+        a = cli.build_parser().parse_args(["task", "priority", "PC-5", *extra, *LBASE])
+        code = a.func(a, run=run, log_action=lambda p, rec: lines.append(rec))
+        return code, json.loads(capsys.readouterr().out)
+    code, out = go("P1", "--by", "owner")
+    assert code == 0 and out["data"]["applied"] is False and not any(c[:3] == ["gh", "issue", "edit"] for c in run.calls) and lines == []
+    code, out = go("P1", "--by", "interactive", "--ref", "F-1500", "--apply")
+    assert code == 0 and out["data"]["after"] == ["P1", "released"]
+    assert ["gh", "issue", "edit", "5", "--repo", "own/cockpit", "--add-label", "P1", "--remove-label", "P3"] in run.calls
+    assert [(r["task"], r["by"], r["ref"]) for r in lines] == [("PC-5", "interactive, on instruction", "F-1500")]
+    code, out = go("P1", "--by", "interactive", "--apply")
+    assert code == 1 and "needs --ref" in out["error"]
+    code, out = go("P5", "--by", "owner", "--apply")
+    assert code == 1 and "bad priority" in out["error"] and len(lines) == 1
+
+
+def test_priority_needs_by():
+    import pytest
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["task", "priority", "PC-5", "P1", *LBASE])

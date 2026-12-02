@@ -357,6 +357,10 @@
    "target": "ckp task labels",
    "basis": "already on the new structure"
   },
+  "command:ckp task priority": {
+   "target": "ckp task priority",
+   "basis": "already on the new structure (PC-196)"
+  },
   "command:ckp queue proxy restart": {
    "target": "ckp queue proxy restart",
    "basis": "already on the new structure (PC-174)"

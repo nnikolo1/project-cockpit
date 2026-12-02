@@ -2,10 +2,12 @@
 
 Thin and project-scoped over dispatcher.tasks. `project` is the project record `{"repo": "owner/name", "short": ..., ...}`; every
 GitHub call goes through the injected `run(args) -> stdout` (default: the real `gh`). `file_task` makes an embryo only; `release_task` adds the label `released` to a clear embryo (owner, 2026-11-28);
-`cancel_task` and `close_task` end a task for the interactive agent on the owner's instruction (owner, 2026-12-01); priority is not exposed here (it stays the owner's).
+`cancel_task` and `close_task` end a task for the interactive agent on the owner's instruction (owner, 2026-12-01); `set_priority` sets the
+priority label by the owner or by the interactive agent on the owner's instruction (owner, 2026-12-02).
 The model and effort levels a task requests (PC-193) are the labels `model-level:<L>` and `effort-level:<E>`, set at filing, at release or by
 `set_levels` while the task is not yet WIP; `level_labels` creates the eight labels a repository lacks. Every function returns a Result `{ok, error, data}`.
 """
+import datetime as dt
 import logging
 import re
 
@@ -284,6 +286,55 @@ def cancel_task(project, task_id, apply=False, *, run=_run):
 def close_task(project, task_id, apply=False, *, run=_run):
     """Close the issue of a merged task, or of an answered question, as completed. A dry run unless `apply`."""
     return _end_task(project, task_id, ("merged",), (), "completed", apply, "closed", run, question_ok=True)
+
+
+PRIORITY_STAGES = ("embryo", "released", "wip")   # the label orders what has not started; a running task may still be re-ranked
+_BY = {"owner": "owner", "interactive": "interactive, on instruction"}
+_REF = re.compile(r"^F-\d+$")
+
+
+def _log_action(project, rec):
+    from ckp.api import queue   # late: the action log lives in the viewer's API layer
+    queue.log_action(project, rec)
+
+
+def set_priority(project, task_id, priority, apply=False, *, by=None, ref=None, run=_run, log_action=_log_action, now=None):
+    """`ckp task priority` (PC-196): set the priority label P1, P2 or P3 of a task by the owner, or by the interactive agent on the owner's
+    instruction (`ref`, its F-number; owner, 2026-12-02), replacing any other priority label (never two); every other label is kept. Allowed
+    for an embryo, a released and a WIP task. Refused: another value, another actor, `interactive` without `ref`, an unknown task, a task
+    past WIP. A dry run unless `apply`; the result holds the labels before and after; an applied change is one line in the action log."""
+    try:
+        if priority not in M.PRIO:
+            return _result(False, error=f"bad priority {priority!r}; one of {', '.join(M.PRIO)}")
+        p = priority
+        if by not in _BY:
+            return _result(False, error=f"a priority is set by the owner or by the interactive agent on instruction, not by {by!r}")
+        if by == "interactive" and not (isinstance(ref, str) and _REF.match(ref)):
+            return _result(False, error="a priority set by the interactive agent needs --ref, the F-number of the owner's instruction (e.g. F-1262)")
+        src, short, tasks = _derived(project, run)
+        number = int(src._number(task_id))
+        t = next((t for t in tasks if t["number"] == number), None)
+        if t is None:
+            return _result(False, error=f"no task {task_id} in {project['repo']}")
+        key = f"{short}-{number}"
+        if t["stage"] not in PRIORITY_STAGES:
+            return _result(False, error=f"{key} is {t['stage']}; a priority is set only on a task that is {', '.join(PRIORITY_STAGES)}")
+        add, remove = M.swap_priority(set(t["labels"]), p)
+        before = sorted(t["labels"])
+        after = sorted((set(before) - set(remove)) | set(add))
+        data = {"id": key, "before": before, "after": after, "priority": p, "applied": bool(apply)}
+        if apply and (add or remove):
+            github.edit_labels(project["repo"], number, add, remove, run=run)
+        if apply:
+            log_action(project, dict(t=(now or dt.datetime.now(dt.timezone.utc)).isoformat(timespec="seconds"), source="cli",
+                                     action="task.priority", task=key, before=before, after=after, by=_BY[by],
+                                     ref=ref if by == "interactive" else None, outcome="ok"))
+        log.info("%s: priority %s %s by %s%s: labels %s -> %s", key, p, "applied" if apply else "dry run", _BY[by],
+                 f" ({ref})" if by == "interactive" else "", before, after)
+        return _result(True, data)
+    except Exception as e:  # noqa: BLE001
+        log.exception("set_priority failed")
+        return _result(False, error=f"{type(e).__name__}: {e}")
 
 
 def comment(project, task_id, text, *, run=_run):
