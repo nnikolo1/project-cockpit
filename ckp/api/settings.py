@@ -15,7 +15,7 @@ from ckp import settings as settings_module
 from ckp.settings import definition as settings_definition, service as settings_service
 log = logging.getLogger("cockpit")
 
-PAGE_KEYS = ("quota_interval_minutes",)   # the settings the page edits today; a generic form for every definition entry is a later task
+PAGE_KEYS = ("quota_interval_minutes", "token_inputs_interval_minutes")   # the settings the page edits today; a generic form for every definition entry is a later task
 
 
 def field(key, scope=None, name=None):

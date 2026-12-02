@@ -95,19 +95,25 @@ def dispatcher_plist(project, repo, repo_dir, token_file, image=None, data_dir=D
 
 
 QUOTA_SETTING = "quota_interval_minutes"   # the global setting the quota collector's interval is rendered from (ADR 0024)
+TOKEN_INPUTS_SETTING = "token_inputs_interval_minutes"   # the same for the refresh of the token inputs (PC-175)
 
 
-def quota_interval(config=None):
-    """The quota job's StartInterval in seconds: the global setting `quota_interval_minutes` (its default lives only in the definition)
-    times 60. ValueError when the settings file cannot be read or holds an invalid value: nothing is rendered from it."""
+def interval(key, config=None):
+    """A job's StartInterval in seconds: the global setting `key` (its default lives only in the definition) times 60. ValueError when
+    the settings file cannot be read or holds an invalid value: nothing is rendered from it."""
     from ckp.settings import service   # late: the settings package's job module imports this one
-    r = service.get(QUOTA_SETTING, "global", config=config)
+    r = service.get(key, "global", config=config)
     if not r["ok"]:
         raise ValueError(r["error"])
     minutes = r["data"]["value"]
-    if p := service.problem(QUOTA_SETTING, minutes):
+    if p := service.problem(key, minutes):
         raise ValueError(p)
     return minutes * 60
+
+
+def quota_interval(config=None):
+    """The quota job's StartInterval in seconds, from the setting `quota_interval_minutes`."""
+    return interval(QUOTA_SETTING, config)
 
 
 def quota_plist(project, data_dir=DATA_DIR, cockpit_dir=COCKPIT_DIR, python="python3", queue_root=None, env=PRODUCTION, config=None):
@@ -125,6 +131,7 @@ def quota_plist(project, data_dir=DATA_DIR, cockpit_dir=COCKPIT_DIR, python="pyt
 
 VIEWER_PORT = 8795   # cockpit.py's default
 WATCH_INTERVAL = 3600  # seconds: the watch of heartbeats and backups (ckp watch)
+TOKEN_INPUTS_LOG = pathlib.Path(DATA_DIR) / "token-inputs.log"
 
 
 def viewer_label(env=PRODUCTION):
@@ -147,16 +154,17 @@ def watch_plist(log_file, cockpit_dir=COCKPIT_DIR, python="python3", env=PRODUCT
                 EnvironmentVariables=_env(cockpit_dir, env), StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
 
 
-TOKEN_INPUTS_INTERVAL = 6 * 3600  # seconds: well inside the 24 hours of the standing policy on project metadata (PC-156)
+def token_inputs_label(env=PRODUCTION):
+    return f"{PREFIX}.token-inputs" if env == PRODUCTION else f"{PREFIX}.{env}.token-inputs"
 
 
-def token_inputs_plist(projects_file, log_file, cockpit_dir=COCKPIT_DIR, python="python3", env=PRODUCTION):
+def token_inputs_plist(projects_file, log_file, cockpit_dir=COCKPIT_DIR, python="python3", env=PRODUCTION, config=None):
     """The refresh of the token inputs nothing else refreshes (transcript usage, statistics cache) for every project of the projects file,
-    every 6 hours and at load (tools/token_inputs_refresh.py)."""
+    every `token_inputs_interval_minutes` (a setting, default 60) and at load (tools/token_inputs_refresh.py). `config`: the settings folder."""
     args = [str(python), str(pathlib.Path(cockpit_dir) / "tools" / "token_inputs_refresh.py"), "--projects-file", str(projects_file)]
-    return dict(Label=f"{PREFIX}.token-inputs" if env == PRODUCTION else f"{PREFIX}.{env}.token-inputs", ProgramArguments=args,
-                StartInterval=TOKEN_INPUTS_INTERVAL, RunAtLoad=True, WorkingDirectory=str(cockpit_dir), EnvironmentVariables=_env(cockpit_dir, env),
-                StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
+    return dict(Label=token_inputs_label(env), ProgramArguments=args,
+                StartInterval=interval(TOKEN_INPUTS_SETTING, config), RunAtLoad=True, WorkingDirectory=str(cockpit_dir),
+                EnvironmentVariables=_env(cockpit_dir, env), StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
 
 
 BACKUP_HOUR, BACKUP_MINUTE = 3, 30   # local time: a quiet hour; launchd runs a firing missed in sleep at the next wake
@@ -231,17 +239,16 @@ def render(argv=None):
     token = absolute(a.token_file)
     kw.update(cockpit_dir=cockpit_dir, env=a.env)
     out.mkdir(parents=True, exist_ok=True)
-    try:
-        quota = quota_plist(a.project, python=a.python, **kw)
-    except ValueError as e:   # the settings file cannot be read or holds an invalid interval
-        sys.exit(f"the quota job is rendered from the setting {QUOTA_SETTING}: {e}")
-    jobs = [quota, dispatcher_plist(a.project, a.repo, repo_dir, token, a.image, python=a.python, **kw)]
-    if a.projects_file:
-        logs = pathlib.Path(DATA_DIR)
-        jobs += [viewer_plist(absolute(a.projects_file), absolute(a.viewer_token_file or logs / "token"), logs / "cockpit.log", cockpit_dir, a.python,
-                              a.env, a.viewer_port),
-                 watch_plist(logs / "watch.log", cockpit_dir, a.python, a.env),
-                 token_inputs_plist(absolute(a.projects_file), logs / "token-inputs.log", cockpit_dir, a.python, a.env)]
+    try:   # the intervals of these jobs are settings: an unreadable settings file or an invalid value renders nothing
+        jobs = [quota_plist(a.project, python=a.python, **kw), dispatcher_plist(a.project, a.repo, repo_dir, token, a.image, python=a.python, **kw)]
+        if a.projects_file:
+            logs = pathlib.Path(DATA_DIR)
+            jobs += [viewer_plist(absolute(a.projects_file), absolute(a.viewer_token_file or logs / "token"), logs / "cockpit.log", cockpit_dir,
+                                  a.python, a.env, a.viewer_port),
+                     watch_plist(logs / "watch.log", cockpit_dir, a.python, a.env),
+                     token_inputs_plist(absolute(a.projects_file), TOKEN_INPUTS_LOG, cockpit_dir, a.python, a.env)]
+    except ValueError as e:
+        sys.exit(f"a job interval is rendered from the settings {QUOTA_SETTING} and {TOKEN_INPUTS_SETTING}: {e}")
     if a.drive:
         try:
             jobs.append(backup_plist(os.path.abspath(os.path.expanduser(a.drive)), queue_paths(kw["queue_root"])["settings"], absolute(a.projects_file),

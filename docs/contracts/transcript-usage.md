@@ -2,7 +2,7 @@
 
 Exact token counts of Claude Code sessions (the owner's interactive sessions and the headless Worker sessions of the earlier design, told apart by `kind`), one line per message, numbers only (no message text, no file contents).
 
-Producer: `tools/transcript_usage.py` (arguments: `--source [KIND:]LABEL=DIR` one or more, KIND `interactive` or `headless`, without it the label rule below; `--out FILE`). Run per project by `tools/token_inputs_refresh.py` (the job `token-inputs`, every 6 hours). Consumer: the Cockpit's Token Usage page.
+Producer: `tools/transcript_usage.py` (arguments: `--source [KIND:]LABEL=DIR` one or more, KIND `interactive` or `headless`, without it the label rule below; `--out FILE`). Run per project by `tools/token_inputs_refresh.py` (the job `token-inputs`, every `token_inputs_interval_minutes`, a setting, default 60). Consumer: the Cockpit's Token Usage page.
 Location: `<data folder>/<project>/transcript-usage.jsonl` (generated, never committed, mode 0600), updated atomically on each run: records of earlier runs are kept (the vendor tool deletes old transcripts, the history must outlive them) and a record seen again is refreshed, so a run is repeatable and never doubles a message.
 
 One JSON object per line, oldest first:

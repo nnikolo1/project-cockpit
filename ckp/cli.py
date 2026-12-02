@@ -11,7 +11,9 @@
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
+    ckp jobs apply quota|token-inputs [--apply] [--cockpit-dir D --python P --projects-file F --action-log F]   (PC-175)
 
+`jobs apply` renders one job from the settings and, with `--apply`, installs and reloads it (ckp/settings/jobs.py); without, a dry run.
 `deploy` is a dry run unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
 every applied deploy writes a line to the deploy log (<home>/deploy-log.jsonl) and pings the heartbeat job `deploy-<project>`. A new tag is
 published as a GitHub Release with the archive of the tagged tree; `--from-release` installs from that asset instead of the clone.
@@ -220,6 +222,25 @@ def _settings_parser(sub):
         p.set_defaults(func=cmd_settings)
 
 
+def cmd_jobs_apply(a, adapter=None):
+    from ckp.settings import jobs
+    return _out(jobs.apply(a.name, a.apply, adapter=adapter, action_log=a.action_log, cockpit_dir=a.cockpit_dir, python=a.python,
+                           projects_file=a.projects_file))
+
+
+def _jobs_parser(sub):
+    js = sub.add_parser("jobs", help="the OS jobs rendered from the settings").add_subparsers(dest="sub", required=True)
+    p = js.add_parser("apply", help="render one job (quota or token-inputs) from the settings; with --apply install it, keep the old file "
+                      "as <file>.bak-<date>, reload (or load) the job and log it; without, a dry run with the difference")
+    p.add_argument("name", help="quota or token-inputs")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--cockpit-dir", help="the code folder the job starts from, when no job is installed (production: the release link)")
+    p.add_argument("--python", help="the absolute python program, when no job is installed (default: the python3 on PATH)")
+    p.add_argument("--projects-file", help="token-inputs, when no job is installed: the projects file (default ~/.config/project-cockpit/projects.json)")
+    p.add_argument("--action-log", help="the action log the change is written to (default: as `ckp settings set`)")
+    p.set_defaults(func=cmd_jobs_apply)
+
+
 # --- ckp task (PC-140 slice 2, part B) ---
 def _task_project(a):
     """The project record of the task commands: from the registry when it has `a.project`, else from --repo/--short."""
@@ -379,6 +400,7 @@ def build_parser():
     _project_parser(sub)
     _add_task_parsers(sub)
     _settings_parser(sub)
+    _jobs_parser(sub)
     return p
 
 
