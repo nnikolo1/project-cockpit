@@ -59,6 +59,11 @@ def deploy_lock(home=None):
     return (pathlib.Path(home).expanduser() if home else _home()) / "deploy.lock"
 
 
+def workflow_db(home=None):
+    """The workflow-state database (ADR 0023; docs/contracts/persistence.md): <home>/workflow.db."""
+    return (pathlib.Path(home).expanduser() if home else _home()) / "workflow.db"
+
+
 def deploy_log(home=None):
     """The deploy log, one JSON line per applied deploy or rollback of any project and environment: <home>/deploy-log.jsonl."""
     return (pathlib.Path(home).expanduser() if home else _home()) / "deploy-log.jsonl"
