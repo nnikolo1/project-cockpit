@@ -7,12 +7,15 @@ import pytest
 
 import cockpit as C  # noqa: F401  (loads the viewer's modules as the server does)
 from ckp.api import actions as A, context as X, fetch as F, gh as G, queue as Q, state as S, taskstore as TS
-from ckp.core import workflow as W
+from ckp.core import tasks_model as M, workflow as W
 from ckp.settings import files
 from ckp.store import taskdb
 
 DB_P = dict(name="dbproj", repo="own/dbproj", manager="own", project=None, git=None, modules=None, phases=None, code=None)
 GH_P = dict(name="ghproj", repo="own/ghproj", manager="own", project=None, git=None, modules=None, phases=None, code=None)
+MODELS = ["vendor-a-1", "vendor-b-2"]   # the lookup `model` of the test database, and one retired model
+RETIRED = "vendor-old-0"
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 
 def store(name, value):
@@ -46,11 +49,13 @@ def env(monkeypatch):
     TS.db_path().parent.mkdir(parents=True)
     conn = taskdb.open_db(TS.db_path())
     W.add_project(conn, "DB", "dbproj", "own/dbproj", "owner")
+    conn.executemany("INSERT INTO model (name, retired) VALUES (?, ?)", [(m, 0) for m in MODELS] + [(RETIRED, 1)])
     for title, typ in (("one", "feature"), ("two", "feature"), ("ask", "question"), ("three", "bug")):
-        W.file_task(conn, "DB", title, "text\n\n**Recommendation.** yes", typ, "nice", 2, "owner")
+        assert W.file_task(conn, "DB", title, "text\n\n**Recommendation.** yes", typ, 2, "owner")["ok"]
     W.release(conn, "DB-2", "owner")
-    W.add_dependency(conn, "DB-1", "DB-4", "blocks", "owner")
-    W.record_job(conn, "DB-2", "w1", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "failed", 1, 10, 5, 0, 0, actor="owner", imported=True)
+    assert W.add_dependency(conn, "DB-1", "DB-4", "owner")["ok"]
+    assert W.record_job(conn, "DB-2", "w1", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "failed", 1, 10, 5, 0, 0, actor="owner",
+                        imported=True, model=MODELS[1], effort_level="high")["ok"]
     conn.close()
     store("dbproj", "database")
     yield run
@@ -116,6 +121,7 @@ def test_the_task_page_has_the_gates_history_jobs_and_the_branchs_pull_request(e
     t = S.get_task(p_("dbproj"), "2", run=env)
     assert (t["n"], t["stage"], t["title"]) == (2, "released", "two")
     assert [h["to_state"] for h in t["history"]] == [None, "released"] and [j["outcome"] for j in t["jobs"]] == ["failed"]
+    assert [(j["model"], j["effort_level"]) for j in t["jobs"]] == [(MODELS[1], "high")]   # what ran
     assert t["github"] == dict(branch="worker/DB-2", pulls=[dict(number=7, url="https://x/pull/7", state="MERGED", merge_commit="abc")], error=None)
     assert env.calls == [["pr", "list", "-R", "own/dbproj", "--head", "worker/DB-2", "--state", "all", "--json", "number,url,state,mergeCommit"]]
     with pytest.raises(ValueError):
@@ -125,6 +131,20 @@ def test_the_task_page_has_the_gates_history_jobs_and_the_branchs_pull_request(e
 def test_a_github_project_is_unchanged(env):
     st = S.get_state_served(p_("ghproj"))
     assert list(by_key(st)) == ["GH-1"] and "store" not in st["source"]
+
+
+def test_the_controls_values_are_the_lookups_for_a_database_project_and_the_labels_for_a_github_one(env):
+    """The mixed case: one page, a project on each store; each state carries the values its model and effort controls offer."""
+    db, gh = S.get_state_served(p_("dbproj")), S.get_state_served(p_("ghproj"))
+    assert db["levels"] == {"model": MODELS, "effort": EFFORTS}   # the retired model is not offered
+    assert gh["levels"] == {k: list(v) for k, v in M.LEVELS.items()}
+
+
+def test_the_task_records_carry_the_request_and_no_class(env):
+    assert act(action="levels", n=1, model=MODELS[0], effort="max")[0] == 200
+    t = by_key(S.get_state_served(p_("dbproj")))
+    assert t["DB-1"]["levels"] == {"model": MODELS[0], "effort": "max"} and t["DB-2"]["levels"] == {"model": None, "effort": None}
+    assert not any(l in ("must", "nice") for x in t.values() for l in x["labels"])
 
 
 # ---------- the page's actions on a database project ----------
@@ -184,19 +204,76 @@ def test_edit_text(env):
 
 @pytest.mark.ui_action("server:new", "server:new/refused")
 def test_new_task_is_filed_through_the_gate(env):
-    code, body = act(action="new", title="filed on the page", type="decision", cls="must", parent=2, model="strong")
+    code, body = act(action="new", title="filed on the page", type="decision", parent=2, model=MODELS[1], effort="")
     assert code == 200 and body["msg"].startswith("task filed as an embryo: DB-5")
     t = gate_task("DB-5")
-    assert (t["type"], t["class"], t["parent_id"], t["model_level"], t["state"]) == ("question", "must", "DB-2", "strong", "embryo")
-    assert act(action="new", title="", type="bug")[0] == 400 and act(action="new", title="x", type="nope")[0] == 400
+    assert (t["type"], t["parent_id"], t["model"], t["effort_level"], t["state"]) == ("question", "DB-2", MODELS[1], None, "embryo")
+    assert "class" not in t
+    assert act(action="new", title="no request", type="bug", cls="must")[0] == 200   # a class from an old page is ignored
+    assert (gate_task("DB-6")["model"], gate_task("DB-6")["effort_level"]) == (None, None)
+
+
+@pytest.mark.parametrize("form, error", [
+    (dict(title="", type="bug"), "a title and a known type"),
+    (dict(title="x", type="nope"), "a title and a known type"),
+    (dict(title="x", type="bug", model="vendor-new-9"), "unknown model 'vendor-new-9'"),   # the gate would register it; the page offers the lookup only
+    (dict(title="x", type="bug", model=RETIRED), "unknown model"),
+    (dict(title="x", type="bug", effort="huge"), "unknown effort 'huge'"),
+])
+def test_new_task_refusals_write_nothing(env, form, error):
+    code, body = act(action="new", **form)
+    assert code == 400 and error in body["error"]
+    conn = taskdb.open_db(TS.db_path())
+    try:
+        assert conn.execute("SELECT count(*) FROM task").fetchone()[0] == 4
+        assert conn.execute("SELECT count(*) FROM model").fetchone()[0] == 3
+    finally:
+        conn.close()
 
 
 @pytest.mark.ui_action("server:levels", "server:levels/refused")
-def test_levels_through_the_function_of_ckp_task_set(env):
-    code, body = act(action="levels", n=1, model="cheap", effort="max")
-    assert code == 200 and body["msg"] == "DB-1 levels: model cheap, effort max"
-    assert (gate_task("DB-1")["model_level"], gate_task("DB-1")["effort_level"]) == ("cheap", "max")
-    assert act(action="levels", n=1, model="huge")[0] == 400
+def test_model_and_effort_through_the_gate(env):
+    code, body = act(action="levels", n=1, model=MODELS[0], effort="max")
+    assert code == 200 and body["msg"] == "DB-1: model vendor-a-1, effort max"
+    assert (gate_task("DB-1")["model"], gate_task("DB-1")["effort_level"]) == (MODELS[0], "max")
+    assert act(action="levels", n=1, effort="low")[1]["msg"] == "DB-1: model vendor-a-1, effort low"   # a level left out is kept
+    assert act(action="levels", n=1, model="none", effort="")[1]["msg"] == "DB-1: model default, effort default"   # none clears
+    assert act(action="levels", n=2, model=MODELS[1])[0] == 200   # released: still before WIP
+
+
+def test_a_retired_model_stays_on_its_task_but_is_not_offered(env):
+    conn = taskdb.open_db(TS.db_path())
+    try:
+        assert W.edit_task(conn, "DB-1", "owner", model=RETIRED)["ok"]
+    finally:
+        conn.close()
+    assert act(action="levels", n=1, model=RETIRED, effort="high")[0] == 200 and gate_task("DB-1")["model"] == RETIRED
+    assert act(action="levels", n=4, model=RETIRED)[0] == 400
+
+
+@pytest.mark.parametrize("n, form, error", [
+    (1, dict(model="huge"), "unknown model 'huge'"),
+    (1, dict(effort="extreme"), "unknown effort 'extreme'"),
+    (1, dict(), "nothing to set"),
+    (3, dict(model=MODELS[0]), None),   # a question: its request may be set as well (the gate never starts it)
+])
+def test_model_and_effort_refusals(env, n, form, error):
+    code, body = act(action="levels", n=n, **form)
+    if error is None:
+        assert code == 200
+        return
+    assert code == 400 and error in body["error"] and (gate_task("DB-1")["model"], gate_task("DB-1")["effort_level"]) == (None, None)
+
+
+def test_model_and_effort_are_refused_once_the_task_has_started(env, monkeypatch):
+    conn = taskdb.open_db(TS.db_path())
+    try:
+        monkeypatch.setattr(W, "_pending_deployments", lambda conn: [])
+        assert W.move(conn, "DB-2", "wip", None)["ok"]
+    finally:
+        conn.close()
+    code, body = act(action="levels", n=2, model=MODELS[0])
+    assert code == 400 and "DB-2 is wip" in body["error"] and gate_task("DB-2")["model"] is None
 
 
 @pytest.mark.ui_action("server:accept/refused", "server:take/refused")

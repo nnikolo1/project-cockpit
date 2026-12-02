@@ -213,12 +213,26 @@ def test_levels_are_shown_with_the_tasks_own_request_marked_and_the_refusal_once
         assert "has started" in out and "data-form" not in out
 
 
-def test_the_page_levels_are_the_models():
-    """The page's level values are those of ckp/core/tasks_model.py (the server checks them; the page only offers them)."""
+def test_the_controls_offer_the_values_of_the_state():
+    """The page's model and effort controls offer the state's `levels` (the server's: the lookups for a database project, the level labels
+    for a GitHub one) and nothing of its own; a value the task holds and the list lacks (a retired model) stays selected."""
     import re
-    from ckp.core import tasks_model as M
-    m = re.search(r"const LEVELS=\{model:\[([^\]]*)\],effort:\[([^\]]*)\]\};", PAGE)
-    assert m and [re.findall(r"'([^']+)'", g) for g in m.groups()] == [list(M.LEVELS["model"]), list(M.LEVELS["effort"])]
+    assert "const LEVELS=k=>" in PAGE and not re.search(r"const LEVELS=\{", PAGE)
+    out = run("D.levels={model:['vendor-a-1','vendor-b-2'],effort:['low','max']};"
+              "return [levelsForm(__t(1,'embryo',{levels:{model:'vendor-b-2',effort:null}})),levelsForm(__t(2,'embryo',{levels:{model:'vendor-old-0'}})),"
+              "drawerNew({})];")
+    opts = lambda h, name: re.findall(r"<option(?: value=\"[^\"]*\")?(?: selected)?>([^<]*)</option>", h.split(f'name="{name}"')[1].split("</select>")[0])
+    assert opts(out[0], "model") == ["Default (not set)", "vendor-a-1", "vendor-b-2"] and opts(out[0], "effort") == ["Default (not set)", "low", "max"]
+    assert "<option selected>vendor-b-2</option>" in out[0] and "<option selected>vendor-old-0</option>" in out[1]
+    assert opts(out[2], "model") == ["Default (not set)", "vendor-a-1", "vendor-b-2"]
+
+
+def test_a_database_project_shows_no_class():
+    """The baseline has no class: the new-task form of a database project has no class control and its task view no class chip."""
+    out = run("const a=[drawerNew({}),drawerTask(D.tasks[0])];D.source.store='database';return a.concat([drawerNew({}),drawerTask(D.tasks[0])]);")
+    assert 'name="cls"' in out[0] and '<span class="chip">nice</span>' in out[1]
+    assert 'name="cls"' not in out[2] and '<span class="chip">nice</span>' not in out[3]
+    assert "<dt>Model</dt>" in out[3] and "<dt>Effort</dt>" in out[3]
 
 
 @pytest.mark.ui_action("form:edit", "form:edit/refused")
