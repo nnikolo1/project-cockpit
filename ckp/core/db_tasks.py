@@ -5,7 +5,7 @@ ckp/core/tasks_model.norm_issue and norm_events: the record shape of ckp/core/le
 (tasks_model.derive), the question list and the page's JavaScript stay as they are. A task's state, priority and deadline become the
 labels the derivation reads; their label events carry the manager as actor, since the gate has already checked who may move a task.
 The baseline schema (docs/erm-baseline.md) has no class (the derivation's default, nice, stands for every task), one kind of dependency
-(a blocker) and the request `model` and `effort_level` of a task, carried as the labels `model-level:<model>` and `effort-level:<effort>`
+(a blocker) and the request `model` and `effort_level` of a task, carried as the labels `model:<model>` and `effort:<effort>`
 that tasks_model.levels_of reads.
 `history_events()` is the per-task history of the page, from the gate's `history`. Pure apart from reading the open connection."""
 import logging
@@ -70,7 +70,7 @@ def raw_copy(conn, pid, repo, manager):
         last_into = {h["to_state"]: h["at"] for h in hist if h["to_state"]}   # the time of the latest move into each state
         labels = [f"type:{t['type']}"] + (["question"] if t["type"] == "question" else [])
         labels += [f"module:{t['module']}"] if t["module"] else []
-        labels += [f"{k}-level:{t[col]}" for k, col in REQUEST.items() if t[col]]
+        labels += [f"{k}:{t[col]}" for k, col in REQUEST.items() if t[col]]   # the request labels the model module reads (`model:<name>`, `effort:<level>`)
         protected = [(f"P{t['priority']}", created)] + ([(f"due:{t['deadline'][:10]}", created)] if t["deadline"] else [])
         if state in STATE_LABEL:
             protected.append((STATE_LABEL[state], last_into.get(state, created)))

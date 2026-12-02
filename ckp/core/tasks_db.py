@@ -137,8 +137,22 @@ def list_tasks(store, project, state=None):
 
 @_safe
 def get_task(store, project, task_id):
-    """One task with its text, its blockers and its request."""
-    return _result(True, _view(store.conn, _row(store, project, task_id), with_text=True))
+    """One task with its text, its blockers, its request and, once it has finished a run, what ran (`run_levels`)."""
+    t = _row(store, project, task_id)
+    return _result(True, dict(_view(store.conn, t, with_text=True), **run_levels(store.conn, t)))
+
+
+FINISHED = ("unmerged", "merged", "failed", "cancelled")   # PC-208: the states in which `show` names what ran
+
+
+def run_levels(conn, t):
+    """PC-208: a task row's request {"model", "effort_level"} (each None: the setting for its type) and, for a finished task with a job,
+    `ran`: the latest job's {"job_id", "model", "effort_level", "outcome"}; else None."""
+    ran = None
+    if t["state"] in FINISHED:
+        jobs = _gate(W.jobs(conn, t["task_id"]))
+        ran = {k: jobs[-1][k] for k in ("job_id", "model", "effort_level", "outcome")} if jobs else None
+    return {"request": {"model": t["model"], "effort_level": t["effort_level"]}, "ran": ran}
 
 
 def _fields_of(labels):

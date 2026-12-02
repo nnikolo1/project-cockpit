@@ -137,7 +137,7 @@ def test_the_controls_values_are_the_lookups_for_a_database_project_and_the_labe
     """The mixed case: one page, a project on each store; each state carries the values its model and effort controls offer."""
     db, gh = S.get_state_served(p_("dbproj")), S.get_state_served(p_("ghproj"))
     assert db["levels"] == {"model": MODELS, "effort": EFFORTS}   # the retired model is not offered
-    assert gh["levels"] == {k: list(v) for k, v in M.LEVELS.items()}
+    assert gh["levels"] == {"model": [], "effort": list(M.EFFORTS)}   # a GitHub project has no model lookup: the page offers the efforts only
 
 
 def test_the_task_records_carry_the_request_and_no_class(env):

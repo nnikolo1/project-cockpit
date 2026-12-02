@@ -48,7 +48,7 @@ def state_from_raw(p, raw, deadlines, source=None):
     return dict(
         today=dt.date.today().isoformat(), tasks=tasks, questions=core_tasks_model.parse_questions(issues, p.get("name", "")), modules=mods, modDeadline=deadlines, proposals=proposals,
         events=core_tasks_model.task_events(events, keys, p["manager"])[:400], unauthorised=sum(len(t["flags"]) for t in nums.values()), raw=raw,
-        levels={k: list(v) for k, v in core_tasks_model.LEVELS.items()},   # the page's model and effort controls (a database project: its lookups)
+        levels={"model": [], "effort": list(core_tasks_model.EFFORTS)},   # the page's controls for a GitHub project (no model lookup there); a database project's come from its lookups
         source=source or dict(name=p.get("name", ""), repo=p["repo"], steering=api_context.CFG["steer"], simulate=api_context.CFG["simulate"] and api_context.CFG["steer"], project=p["project"],
                               manager=p["manager"], user=gh_user(), fetched=time.strftime("%H:%M:%S"), fetchedAt=time.time()))
 

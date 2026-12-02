@@ -314,7 +314,7 @@ def test_the_dispatcher_writes_the_task_type_before_the_launch_and_frees_it_with
     w = dispatcher_world(tmp_path, str(tmp_path), [t, T("x-2")])         # x-2 has no type: no entry, which counts as not research
     seen = []
     launch = w.runtime.launch
-    w.runtime.launch = lambda user, tid: (seen.append(core.load_state(w.state).get("types")), launch(user, tid))[1]
+    w.runtime.launch = lambda user, tid, **k: (seen.append(core.load_state(w.state).get("types")), launch(user, tid, **k))[1]
     w.fire()
     assert seen == [{"worker1": "research"}] and w.worker()["type"] == "research"
     assert proxy.read_task_type(w.state, "worker1") == "research"

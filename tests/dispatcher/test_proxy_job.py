@@ -121,7 +121,7 @@ def test_the_job_is_in_the_state_file_before_the_launch(tmp_path):
     w = dispatcher_world(tmp_path, d, [T("x-1")])
     seen = []
     launch = w.runtime.launch
-    w.runtime.launch = lambda user, tid: (seen.append(core.load_state(w.state).get("jobs")), launch(user, tid))[1]
+    w.runtime.launch = lambda user, tid, **k: (seen.append(core.load_state(w.state).get("jobs")), launch(user, tid, **k))[1]
     w.fire()
     assert seen == [{"worker1": "x-1/1"}]
     assert w.worker()["job"] == "x-1/1"
@@ -138,7 +138,7 @@ def test_a_freed_slot_has_no_job_and_a_failed_launch_leaves_none(tmp_path):
     (tmp_path / "b").mkdir()
     w2 = dispatcher_world(tmp_path / "b", str(tmp_path / "b"), [T("x-2")])
 
-    def boom(user, tid):
+    def boom(user, tid, **k):
         raise OSError("launch failed")
     w2.runtime.launch = boom
     w2.fire()

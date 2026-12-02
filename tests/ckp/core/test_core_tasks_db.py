@@ -82,7 +82,7 @@ def test_list_and_show_have_the_fields_of_the_hosting_service(conn):
     b = task(conn, "title 2", type="bug", module=None, state=["released", "wip"], effort_level="high")
     assert W.add_dependency(conn, "PC-1", b, "owner")["ok"] and W.edit_task(conn, b, "owner", parent="PC-1")["ok"]
     db = D.list_tasks(store(conn), PROJECT)["data"]["tasks"]
-    strip = lambda ts: [{k: v for k, v in t.items() if k not in ("url", "labels")} for t in ts]   # noqa: E731
+    strip = lambda ts: [{k: v for k, v in t.items() if k not in ("url", "labels", "request", "ran")} for t in ts]   # noqa: E731  (request and ran: PC-208, database only)
     assert strip(gh) == strip(db)
     assert set(gh[0]) == set(db[0])
     show_gh = T.get_task(PROJECT, "PC-2", run=Run([n1, n2]))["data"]

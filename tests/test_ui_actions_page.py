@@ -229,7 +229,8 @@ def test_the_controls_offer_the_values_of_the_state():
 
 def test_a_database_project_shows_no_class():
     """The baseline has no class: the new-task form of a database project has no class control and its task view no class chip."""
-    out = run("const a=[drawerNew({}),drawerTask(D.tasks[0])];D.source.store='database';return a.concat([drawerNew({}),drawerTask(D.tasks[0])]);")
+    out = run("D.proposals=[];D.events=[];D.levels={model:['m1'],effort:['low']};Object.assign(D.tasks[0],{flags:[],evidence:[],kept:[],used:[],analysis:null,est:null});UI.drawer={};const a=[drawerNew({}),drawerTask(D.tasks[0])];D.source.store='database';"
+              "return a.concat([drawerNew({}),drawerTask(D.tasks[0])]);")   # the harness's D has no proposals or events: the task view reads both
     assert 'name="cls"' in out[0] and '<span class="chip">nice</span>' in out[1]
     assert 'name="cls"' not in out[2] and '<span class="chip">nice</span>' not in out[3]
     assert "<dt>Model</dt>" in out[3] and "<dt>Effort</dt>" in out[3]

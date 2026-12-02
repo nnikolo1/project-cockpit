@@ -106,13 +106,13 @@ class RecLog:
     def __init__(self):
         self.events = []
 
-    def event(self, tid, folder, state, reason=None, worker=None):
+    def event(self, tid, folder, state, reason=None, worker=None, levels=None):
         self.events.append((tid, state))
 
     def runs(self, tid):
         return self.events.count((tid, "launched"))
 
-    def failure(self, tid, folder, reason):
+    def failure(self, tid, folder, reason, levels=None):
         self.events.append((tid, "failed:" + reason))
 
     def heartbeat(self, line):
@@ -209,7 +209,7 @@ def test_without_projects_nothing_new_is_passed_to_the_runtime(tmp_path):
             self.prepared.append((tid, repo))
             return str(tmp_path / tid)
 
-        def launch(self, user, tid):
+        def launch(self, user, tid, agent=None):   # PC-208: the agent carries the levels; still no project
             self.launched.append((user, tid))
             return type("P", (), {"pid": 5})()
 

@@ -23,7 +23,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 
-from ckp.queue import runtime as rt
+from ckp.queue import levels as lv, runtime as rt
 from ckp.queue.agent import ClaudeCode
 from ckp.queue.host import _cmd, default_probes
 
@@ -138,6 +138,11 @@ def _hm(t):
     return time.strftime("%H:%M", time.localtime(t))
 
 
+def _utc(t):
+    """Epoch seconds as the gate's ISO 8601 UTC time."""
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 # --- ranking (3a) --------------------------------------------------------------------------------------------
 def rank_key(t):
     """P1 first (no label counts as P2), then the deadline, then what it unblocks, then must before nice."""
@@ -204,6 +209,7 @@ class Probes:
     heartbeat_parts: object = None      # () -> dict of the host and container readings (3g)
     resources: object = None            # () -> {"pressure", "swap", "free_memory", "container"} for `admission` (PC-95); None = all unknown
     refusal: object = None              # PC-167: (user, since) -> `read_refusal`'s verdict; None (or no probe) = the proxy cannot tell
+    run_usage: object = None            # PC-208: (job) -> the run's usage lines summed (levels.run_usage); None = no usage known
 
 
 @dataclass
@@ -219,6 +225,8 @@ class Dispatcher:
     repo_dir: str = ""                  # the task repository's clone on the host (3d); the bundle is made from it
     projects: dict = None               # PC-67: short name -> clone of every project the queue serves; None = one project (repo_dir), today's behaviour
     first: tuple = ()                   # the projects ranked before all others
+    db: str = None                      # PC-208: the workflow database; a finished run of a database task is recorded there as a job
+    config: str = None                  # PC-208: the settings folder the levels are read from (None: the Cockpit's configuration folder)
 
     # -- bookkeeping --
     @staticmethod
@@ -226,12 +234,50 @@ class Dispatcher:
         """The project argument of the runtime calls for a Worker's task: only when the queue serves several projects."""
         return {"project": w["project"]} if w.get("project") else {}
 
+    # -- what ran (PC-208) --
+    def _ran(self, w):
+        """The run's usage (levels.run_usage) with `model` the model that ran: the one the proxy saw most in the responses, else the
+        requested one, else None (a run that made no request); and the levels {"model", "effort"} as the processing log records them."""
+        used = self.probes.run_usage(w["job"]) if self.probes.run_usage and w.get("job") else lv.run_usage(None, None)
+        used["model"] = used["model"] or w.get("model")
+        return used, {"model": used["model"], "effort": w.get("effort")}
+
+    def _record(self, user, w, used, state, reason=None):
+        """A finished run of a database task becomes a job through the gate (the Dispatcher, actor None), its model registered by the
+        gate when new. A run with no model or no effort known, or a refusal of the gate, is logged; the end of the run goes on."""
+        if w.get("store") != "database" or not self.db:
+            return
+        tid = w["task_id"]
+        if not used["model"] or not w.get("effort"):
+            log.warning("job of %s not recorded: no %s known", tid, "model" if not used["model"] else "effort")
+            return
+        from ckp.core import usage_ingest, workflow as W
+        from ckp.store import taskdb
+        attempt = str(w.get("job") or "").rsplit("/", 1)[-1]
+        try:
+            conn = taskdb.open_db(self.db)
+            try:
+                got = W.record_job(conn, tid, user, _utc(w["launched"]), _utc(max(self.probes.now(), w["launched"])),
+                                   usage_ingest.outcome(state, reason), *(used[k] for k in W.COUNTS), actor=None, model=used["model"],
+                                   effort_level=w["effort"], detail=reason or "", attempt=int(attempt) if attempt.isdigit() else None)
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - the record is a fact about the run; its failure must not keep the run from ending
+            log.exception("job of %s not recorded", tid)
+            return
+        if got["ok"]:
+            log.info("job %s recorded: %s", got["data"]["job_id"], lv.described(used["model"], w["effort"]))
+        else:
+            log.error("job of %s not recorded: %s", tid, got["error"])
+
     def _fail(self, st, user, w, reason):
         tid = w["task_id"]
         tail = getattr(self.runtime, "worker_output_tail", lambda t, **kw: "")(tid, **self._kw(w))
         log.error("task %s failed: %s%s", tid, reason, f" | Worker output: {tail}" if tail else "")
         self.tasks.set_state(tid, "failed")
-        self.plog.failure(tid, w["folder"], reason)
+        used, ran = self._ran(w)
+        self.plog.failure(tid, w["folder"], reason, levels=ran)
+        self._record(user, w, used, "failed", reason)
         st["workers"].pop(user, None)
         st.get("refusals", {}).pop(tid, None)
 
@@ -272,7 +318,9 @@ class Dispatcher:
         except ValueError as e:   # the store refused (a final state; PC-197: the gate's refusal): the Worker is still let go
             log.error("task %s could not be requeued: %s", tid, e)
         getattr(self.runtime, "discard_task", lambda t, **k: None)(tid, **self._kw(w))
-        self.plog.event(tid, w["folder"], "refused", reason)
+        used, ran = self._ran(w)
+        self.plog.event(tid, w["folder"], "refused", reason, levels=ran)
+        self._record(user, w, used, "refused")
         st["workers"].pop(user, None)
 
     def _pause(self, st, r):
@@ -365,7 +413,9 @@ class Dispatcher:
         if note["outcome"] == "gave_up":  # the Worker's own declaration; the branch stays fetched for the owner
             return self._fail(st, user, w, "the Worker gave up")
         self.tasks.set_state(tid, "unmerged")
-        self.plog.event(tid, w["folder"], "unmerged")
+        used, ran = self._ran(w)
+        self.plog.event(tid, w["folder"], "unmerged", levels=ran)
+        self._record(user, w, used, "unmerged")
         log.info("task %s is unmerged (%d commits on worker/%s)", tid, ahead, tid)
         st["workers"].pop(user, None)
         st.get("refusals", {}).pop(tid, None)
@@ -412,6 +462,13 @@ class Dispatcher:
                 self.tasks.set_state(task.id, "wip")
             except ValueError as e:
                 raise Skip(f"start of {task.id} refused: {e}")
+        try:   # PC-208: the levels the run is passed; an effort that is not a row of the lookup fails the run before it starts
+            model, effort = lv.resolve(task, self.config, lv.efforts(self.db))
+        except lv.Rejected as e:
+            log.error("task %s failed: %s", task.id, e)
+            self.tasks.set_state(task.id, "failed")
+            self.plog.failure(task.id, "-", "effort rejected")
+            return f"failed {task.id}: {e}"
         try:
             if not self.runtime.egress_blocked(user):
                 raise Skip(f"egress check failed for {user}")
@@ -425,7 +482,7 @@ class Dispatcher:
                 st["types"][user] = ttype
             try:
                 save_state(self.state_path, st)
-                proc = self.runtime.launch(user, task.id, **kw)
+                proc = self.runtime.launch(user, task.id, agent=ClaudeCode(model, effort), **kw)
             except BaseException:  # no Worker started: the folder must not mark the task as attempted
                 st["jobs"].pop(user, None)
                 st["types"].pop(user, None)
@@ -440,9 +497,9 @@ class Dispatcher:
             raise Skip(f"cannot prepare {task.id}: {e}")
         st["workers"][user] = {
             "task_id": task.id, "repo": repo_dir, "folder": folder, "pid": proc.pid, "launched": self.probes.now(),
-            "started": False, "job": job, "type": ttype, **kw}
-        self.plog.event(task.id, folder, "launched", worker=user)
-        log.info("started %s for task %s (pid %s)", user, task.id, proc.pid)
+            "started": False, "job": job, "type": ttype, "model": model, "effort": effort, "store": getattr(task, "store", "github"), **kw}
+        self.plog.event(task.id, folder, "launched", worker=user, levels={"model": model, "effort": effort})
+        log.info("started %s for task %s (pid %s, %s)", user, task.id, proc.pid, lv.described(model, effort))
         return f"started {user} on {task.id}: {seen}"
 
     # -- the proxy's lifetime (4d) --
@@ -792,7 +849,8 @@ def main(argv=None):
         commits_ahead=commits_ahead,
         heartbeat_parts=lambda: host_readings(a.area, runtime),
         resources=lambda: resource_readings(runtime),
-        refusal=lambda user, since: read_refusal(a.usage_file, user, since))
+        refusal=lambda user, since: read_refusal(a.usage_file, user, since),
+        run_usage=lambda job: lv.run_usage(a.usage_file, job))
     tasks, projects, first = build_tasks(s, a.repo, a.repo_dir, make_gh(a.gh, a.call_timeout), make_git(a.git, a.call_timeout),
                                          db=a.db and os.path.expanduser(a.db), config=a.config)
     project_of = None
@@ -800,7 +858,7 @@ def main(argv=None):
         from dispatcher.tasks import project_of   # PC-67 adapter; not imported on the single-project path
     multi = dict(projects=projects, first=first) if projects else {}   # the single-project call stays exactly as it was
     Dispatcher(s, a.state, runtime, tasks, ProcessingLog(a.data_dir, **({"project_of": project_of} if projects else {})), probes,
-               relay_path=a.relay_path, repo_dir=a.repo_dir or "", **multi).fire()
+               relay_path=a.relay_path, repo_dir=a.repo_dir or "", db=a.db and os.path.expanduser(a.db), config=a.config, **multi).fire()
 
 
 if __name__ == "__main__":

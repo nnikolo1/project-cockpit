@@ -41,7 +41,7 @@ class Task:
     project: str = None                   # the repository short name (docs/contracts/queue-interfaces.md, "The project key")
     type: str = None                      # PC-187: the task's type (label `type:<t>`), which the relay's fetch policy reads
     model: str = None                     # PC-204: the model and the effort the task requests (database tasks only; each None on its own:
-    effort_level: str = None              # the policy default); the model is the vendor's name with its version (ERM baseline)
+    effort_level: str = None              # the setting for its type, PC-208); the model is the vendor's name with its version (ERM baseline)
     store: str = "github"                 # PC-197: the task store it came from (setting task_store): github or database
     def __post_init__(self):
         if self.project is None:

@@ -50,15 +50,17 @@ class FakeLog:
     def __init__(self):
         self.events, self.failures, self.beats = [], [], []
 
-    def event(self, tid, folder, state, reason=None, worker=None):
+    def event(self, tid, folder, state, reason=None, worker=None, levels=None):
         self.events.append((tid, state))
         self.workers = getattr(self, "workers", []) + ([(tid, worker)] if worker else [])
+        self.levels = getattr(self, "levels", []) + ([(tid, state, levels)] if levels else [])
 
     def runs(self, tid):
         return self.events.count((tid, "launched"))
 
-    def failure(self, tid, folder, reason):
+    def failure(self, tid, folder, reason, levels=None):
         self.failures.append((tid, reason))
+        self.levels = getattr(self, "levels", []) + ([(tid, "failed", levels)] if levels else [])
 
     def heartbeat(self, line):
         self.beats.append(line)
@@ -101,8 +103,9 @@ class FakeRuntime:
         self.prepared.append((tid, repo, text))
         return f"{self.cfg.area}/{tid}"
 
-    def launch(self, user, tid):
+    def launch(self, user, tid, agent=None):
         self.launched.append((user, tid))
+        self.agents = getattr(self, "agents", []) + [agent]
         return FakeProc()
 
     def read_outbox(self, tid):
@@ -328,7 +331,7 @@ def test_only_task_with_an_existing_folder_means_nothing_to_do(tmp_path):
 
 def test_launch_timeout_skips(tmp_path):
     w = World(tmp_path, [T("x-1")])
-    w.runtime.launch = lambda u, t: (_ for _ in ()).throw(rt.ContainerTimeout("t"))
+    w.runtime.launch = lambda u, t, **k:(_ for _ in ()).throw(rt.ContainerTimeout("t"))
     assert "over its time limit" in w.fire()
 
 
@@ -719,7 +722,7 @@ def test_main_builds_tasks_and_plog_from_arguments(tmp_path, monkeypatch):
     seen = {}
 
     class FakeDispatcher:
-        def __init__(self, settings, state, runtime, tasks, plog, probes, relay_path, repo_dir):
+        def __init__(self, settings, state, runtime, tasks, plog, probes, relay_path, repo_dir, db=None, config=None):
             seen.update(tasks=tasks, plog=plog, repo_dir=repo_dir)
 
         def fire(self):
@@ -809,7 +812,7 @@ def test_a_launch_that_starts_no_worker_leaves_no_task_folder(tmp_path):
     w = World(tmp_path, [T("x-1")])
     discarded = []
     w.runtime.discard_task = discarded.append
-    w.runtime.launch = lambda u, t: (_ for _ in ()).throw(rt.ContainerError("clone failed"))
+    w.runtime.launch = lambda u, t, **k:(_ for _ in ()).throw(rt.ContainerError("clone failed"))
     assert "clone failed" in w.fire()
     assert discarded == ["x-1"]
 
@@ -818,7 +821,7 @@ def test_container_name_is_an_argument_so_a_test_run_cannot_touch_production(tmp
     seen = {}
 
     class FakeDispatcher:
-        def __init__(self, settings, state, runtime, tasks, plog, probes, relay_path, repo_dir):
+        def __init__(self, settings, state, runtime, tasks, plog, probes, relay_path, repo_dir, db=None, config=None):
             seen["name"] = runtime.cfg.name
 
         def fire(self):
