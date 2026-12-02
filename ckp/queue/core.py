@@ -851,8 +851,13 @@ def main(argv=None):
         resources=lambda: resource_readings(runtime),
         refusal=lambda user, since: read_refusal(a.usage_file, user, since),
         run_usage=lambda job: lv.run_usage(a.usage_file, job))
+    from ckp.store import layout   # found at the cut-over, 2026-12-03: the job file passes no --db, so the default is the Cockpit's own database file
+    if a.db:
+        a.db = os.path.expanduser(a.db)
+    elif layout.workflow_db().is_file():   # no file: exactly the call before PC-197; with the file the setting task_store decides per project
+        a.db = str(layout.workflow_db())
     tasks, projects, first = build_tasks(s, a.repo, a.repo_dir, make_gh(a.gh, a.call_timeout), make_git(a.git, a.call_timeout),
-                                         db=a.db and os.path.expanduser(a.db), config=a.config)
+                                         db=a.db, config=a.config)
     project_of = None
     if projects:
         from dispatcher.tasks import project_of   # PC-67 adapter; not imported on the single-project path
