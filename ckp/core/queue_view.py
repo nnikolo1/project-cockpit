@@ -7,6 +7,7 @@ from ckp.core.modules import add_tree, short_name, with_parents
 from ckp.core.settings import QUEUE_BUDGET_RESERVE
 from ckp.core.tasks_model import is_running, stage
 from ckp.core.usage import _json_lines
+from ckp.queue.levels import described
 
 log = logging.getLogger("cockpit")
 
@@ -115,7 +116,8 @@ def queue_local(state_text, plog_text):
         st = {}
     ws = st.get("workers") if isinstance(st, dict) and isinstance(st.get("workers"), dict) else {}
     workers = [dict(worker=u, task=w.get("task_id"), project=w.get("project") if isinstance(w.get("project"), str) else project_key(w.get("task_id")),
-                    launched=_when(w.get("launched")), started=bool(w.get("started")))
+                    launched=_when(w.get("launched")), started=bool(w.get("started")),
+                    levels=described(w.get("model"), w.get("effort")) if "effort" in w else None)   # PC-208: what the run was passed
                for u, w in sorted(ws.items()) if isinstance(w, dict)]
     return dict(workers=workers, log=log_rows(plog_text), capacity=capacity(st.get("capacity") if isinstance(st, dict) else None))
 
@@ -253,6 +255,9 @@ def _row(rec, raw):
     m = RECONCILED.search(st)
     if st in LOG_KINDS or m:
         reason = rec.get("reason") if isinstance(rec.get("reason"), str) else ""
+        if "effort" in rec:   # PC-208: a start carries what the run is passed, an end what ran
+            ran = described(rec.get("model"), rec.get("effort"))
+            reason = ran if st == "launched" else " · ".join(x for x in (reason, f"ran: {ran}") if x)
         return dict(base, kind=m.group(1) if m else st, task=task, worker=worker, detail=st if m else reason,
                     alert=bool(m) or st == "failed")
     return dict(base, task=task, worker=worker, detail=st or raw)

@@ -74,7 +74,7 @@ class DatabaseTasks(T.Branches):
                                and by_id.get(d["task2_id"], {}).get("state") in OPEN)
                 out.append(T.Task(id=r["task_id"], repo=self.repo, number=self._number(r["task_id"]), title=r["title"], text=r["description"],
                                   priority=r["priority"], due=_deadline(r, by_id), blocked=False, unblocks=unblocks, must=r["class"] == "must",
-                                  project=self.project_id, type=r["type"], model_level=r["model_level"], effort_level=r["effort_level"],
+                                  project=self.project_id, type=r["type"], model=r["model"], effort_level=r["effort_level"],
                                   store="database"))
         log.info("%s: %d released task(s) in the database", self.project_id, len(out))
         return rank(out)

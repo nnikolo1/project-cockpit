@@ -12,7 +12,8 @@ import re
 log = logging.getLogger("dispatcher.plog")
 
 REASONS = ("no start", "over N minutes", "no activity", "no note", "unusable note", "no commit in the bundle", "the Worker gave up",
-           "refused repeatedly")   # 5b; N is the runaway limit; PC-167: a task the vendor refused too often in a row
+           "refused repeatedly", "effort rejected")   # 5b; N is the runaway limit; PC-167: a task the vendor refused too often in a row;
+# PC-208: the effective effort is not a row of the lookup effort_level
 LOG_NAME, STAMP_NAME = "processing.jsonl", "backup.stamp"
 
 
@@ -47,8 +48,10 @@ class ProcessingLog:
         except ValueError:
             return {}
 
-    def event(self, task_id, task_folder, state, reason=None, worker=None):
-        self._write(task=task_id, **self._project(task_id), folder=str(task_folder), state=state, **({"reason": reason} if reason else {}), **({"worker": worker} if worker else {}))
+    def event(self, task_id, task_folder, state, reason=None, worker=None, levels=None):
+        """levels (PC-208): {"model", "effort"} of the run, on its start (what is passed) and its end (what ran); the model may be null."""
+        self._write(task=task_id, **self._project(task_id), folder=str(task_folder), state=state, **({"reason": reason} if reason else {}), **({"worker": worker} if worker else {}),
+                    **({"model": levels.get("model"), "effort": levels.get("effort")} if levels else {}))
 
     def runs(self, task_id):
         """PC-170: the number of the task's earlier runs, its `launched` entries; the next run's attempt is this plus one."""
@@ -65,10 +68,10 @@ class ProcessingLog:
             pass
         return n
 
-    def failure(self, task_id, task_folder, reason):
+    def failure(self, task_id, task_folder, reason, levels=None):
         if reason not in REASONS and not re.fullmatch(r"over \d+ minutes", reason):
             raise ValueError(f"unknown failure reason {reason!r}; expected one of {REASONS}")
-        self.event(task_id, task_folder, "failed", reason)
+        self.event(task_id, task_folder, "failed", reason, levels=levels)
 
     def sleep(self, start, end, minutes):
         """3i: the host slept (or the Dispatcher was down) from `start` to `end` (epoch seconds)."""

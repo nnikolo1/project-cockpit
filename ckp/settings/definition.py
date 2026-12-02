@@ -13,6 +13,8 @@ flat list of one of these, written "list:<type>". A value is a scalar or a flat 
 SCOPES = ("global", "project", "environment")
 SCALAR_TYPES = ("bool", "int", "str", "path", "secret_path")
 TYPES = SCALAR_TYPES + tuple(f"list:{t}" for t in SCALAR_TYPES)
+WORKER_TYPES = ("feature", "bug", "test", "research", "documentation", "devops")   # the task types a Worker runs (not question, deployment)
+EFFORTS = ("low", "medium", "high", "xhigh", "max")   # the seed rows of the lookup effort_level (migration 0001)
 FIELDS = ("key", "group", "type", "default", "minimum", "maximum", "ui_minimum", "ui_maximum", "choices", "pattern", "label", "description",
           "scope", "override", "restart", "unit")
 
@@ -74,6 +76,13 @@ SETTINGS = (
     _s("task_store", "tasks", "str", "github", "task store",
        "github: the project's tasks are GitHub issues; database: they are in the workflow database (ADR 0023) and never read from GitHub",
        choices=("github", "database"), override=("project",)),
+    # --- PC-208: the model and the effort a Worker runs with, per task type; a task's own request overrides them (ckp/queue/levels.py) ---
+    *(s for t in WORKER_TYPES for s in (
+        _s(f"model_{t}", "levels", "str", "", f"model ({t})",
+           f"the model a Worker on a {t} task runs with, the vendor's name with its version as --model takes it; empty: the tool's default",
+           pattern=r"(\S+)?", override=("project",)),
+        _s(f"effort_{t}", "levels", "str", "xhigh", f"effort ({t})",
+           f"the effort a Worker on a {t} task runs with (a row of the lookup effort_level)", choices=EFFORTS, override=("project",)))),
     # --- an environment (today <home>/env/<project>.json, ckp/store/env.py) ---
     _s("port", "environment", "int", 8795, "port", "the port the viewer of this environment listens on", scope="environment", restart=True,
        minimum=1024, maximum=65535),

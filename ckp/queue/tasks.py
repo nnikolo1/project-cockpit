@@ -40,7 +40,7 @@ class Task:
     filed_by: str = None
     project: str = None                   # the repository short name (docs/contracts/queue-interfaces.md, "The project key")
     type: str = None                      # PC-187: the task's type (label `type:<t>`), which the relay's fetch policy reads
-    model_level: str = None               # PC-197: the levels the task requests (database tasks only; None: the policy default)
+    model: str = None                     # PC-197: the levels the task requests (database tasks only; None: the setting, PC-208)
     effort_level: str = None
     store: str = "github"                 # PC-197: the task store it came from (setting task_store): github or database
     def __post_init__(self):

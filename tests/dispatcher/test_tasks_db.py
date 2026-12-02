@@ -100,10 +100,10 @@ def test_the_same_tasks_give_the_same_ranked_released_list_from_both_sources(db)
 
 def test_released_carries_type_and_levels_and_the_parents_deadline(db):
     file(db, 1, deadline="2026-12-24", state="embryo")
-    file(db, 2, parent="PC-1", type="research", model_level="strong", effort_level="high")
+    file(db, 2, parent="PC-1", type="research", model="vendor-model-2", effort_level="high")
     file(db, 3, type="deployment", state="embryo")
     t, = source(db).released()
-    assert (t.id, t.type, t.model_level, t.effort_level, t.due, t.text) == ("PC-2", "research", "strong", "high", "2026-12-24", "text")
+    assert (t.id, t.type, t.model, t.effort_level, t.due, t.text) == ("PC-2", "research", "vendor-model-2", "high", "2026-12-24", "text")
 
 
 def test_released_lists_one_project_only_and_releases_aged_embryos(db):

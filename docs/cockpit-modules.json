@@ -143,6 +143,8 @@
   {"path": "ckp/queue/host.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/host.py (refactoring slice 2); dispatcher/host.py is now a shim"},
   {"path": "ckp/queue/launchd.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/launchd.py (refactoring slice 2); dispatcher/launchd.py is now a shim"},
   {"path": "ckp/queue/plog.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/plog.py (refactoring slice 2); dispatcher/plog.py is now a shim"},
+  {"path": "ckp/queue/levels.py", "module": "taskqueue/dispatcher", "basis": "PC-208: the model and the effort the Dispatcher passes to a Worker's run (settings, request) and the model that ran (the proxy's usage lines)"},
+  {"path": "tests/dispatcher/test_levels.py", "module": "taskqueue/dispatcher", "basis": "tests of ckp/queue/levels.py and of the levels the Dispatcher passes, logs and records as a job (PC-208)"},
   {"path": "ckp/queue/proxy.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/proxy.py (refactoring slice 2); dispatcher/proxy.py is now a shim"},
   {"path": "ckp/queue/quota.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/quota.py (refactoring slice 2); dispatcher/quota.py is now a shim"},
   {"path": "ckp/queue/runtime.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/runtime.py (refactoring slice 2); dispatcher/runtime.py is now a shim"},
