@@ -74,6 +74,7 @@
   {"path": "ckp/core/tasks_db.py", "module": "persistence/database", "basis": "the `ckp task` commands over the workflow database through the gate, the same arguments and Result as ckp/core/tasks.py (PC-198, ADR 0023)"},
   {"path": "tests/ckp/core/test_core_tasks_db.py", "module": "persistence/database", "basis": "tests of ckp/core/tasks_db.py and ckp/core/task_store.py, the parity of list and show with the hosting service (PC-198)"},
   {"path": "tests/ckp/test_cli_task_store.py", "module": "persistence/database", "basis": "tests of every `ckp task` command under each task store, the fallback and the actor rules (PC-198)"},
+  {"path": "tests/ckp/test_cli_task_merged.py", "module": "persistence/database", "basis": "tests of `ckp task merged` under each task store: the move unmerged to merged through the gate, the merge commit in the event's detail, the label swap on GitHub, the refusals and the actor rules (PC-212)"},
   {"path": "tests/ckp/store/test_taskdb_job.py", "module": "persistence/database", "basis": "tests of the job table of the baseline migration (PC-169)"},
   {"path": "tests/ckp/core/test_core_workflow_jobs.py", "module": "persistence/database", "basis": "tests of the gate's job functions: record_job, jobs, usage (PC-169)"},
   {"path": "tests/ckp/store/test_taskdb_quota.py", "module": "persistence/database", "basis": "tests of the quota_reading table of the baseline migration and the task type deployment (PC-171)"},
