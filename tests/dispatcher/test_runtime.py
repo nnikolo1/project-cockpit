@@ -306,7 +306,8 @@ def test_containerfile_settings_allowlist():
     raw = re.search(r"^ARG WORKER_SETTINGS='(.*)'$", text, re.M).group(1)
     s = json.loads(raw)
     assert s["skipWebFetchPreflight"] is True
-    assert s["permissions"]["allow"] == ["Edit", "Write", "Bash(git:*)", "Bash(python3:*)", "Bash(pytest:*)", "Read", "Glob", "Grep", "WebSearch"]
+    assert s["permissions"]["allow"] == ["Edit", "Write", "Bash(git:*)", "Bash(python3:*)", "Bash(pytest:*)", "Read", "Glob", "Grep", "WebSearch",
+                                       "Bash(fetch:*)"]
     assert s["permissions"]["deny"] == ["WebFetch"]
     assert '"$WORKER_SETTINGS"' in text
 

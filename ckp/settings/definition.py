@@ -64,7 +64,7 @@ SETTINGS = (
     _n("refusal_max_in_a_row", 3, "refusals in a row", "how many refusals in a row requeue a task before it fails with 'refused repeatedly'"),
     # --- PC-160: the package relay of the host proxy (owner, 2026-12-01: "installation of tools ... via allowlist"); empty by default ---
     _s("package_hosts", "proxy", "list:str", [], "package hosts",
-       "the hosts the Workers may read packages from through the host proxy (read-only); empty: none",
+       "the hosts the Workers may read packages and web pages (with fetch) from through the host proxy (read-only); empty: none",
        pattern=r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+"),
     # --- an environment (today <home>/env/<project>.json, ckp/store/env.py) ---
     _s("port", "environment", "int", 8795, "port", "the port the viewer of this environment listens on", scope="environment", restart=True,
