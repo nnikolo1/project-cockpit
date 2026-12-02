@@ -281,7 +281,7 @@ def _settings_parser(sub):
     p.add_argument("value", help="true/false, a whole number, a text or path, or a JSON array for a list")
     p.add_argument("--by", required=True, choices=("owner", "interactive"))
     p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction in the feedback log, e.g. F-1262")
-    p.add_argument("--action-log", help="the action log the change is written to (default: the existing project log, see ckp/settings/service.py)")
+    p.add_argument("--action-log", help="the action log the change is written to (default: the viewer's default project's, from its job's --projects file or the registry, see ckp/settings/service.py)")
     ss.add_parser("check", help="read-only: unknown keys, keys in a wrong scope, stray files, bad secret paths, values out of bounds, "
                    "an installed job whose interval differs from its setting")
     for name, p in ss.choices.items():

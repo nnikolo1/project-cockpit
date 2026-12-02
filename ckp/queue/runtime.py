@@ -114,6 +114,76 @@ def check_project(project):
     return project
 
 
+# --- reading the container tool's list (PC-190) ---------------------------------------------------------------------
+def _json_list(out):
+    """The JSON list in the tool's answer (stdout and stderr are joined: a warning may stand before or after it), or None."""
+    text = (out or "").strip() or "[]"
+    start = text.find("[")
+    if start < 0:
+        return None
+    try:
+        items, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return None
+    return items if isinstance(items, list) else None
+
+
+def _text(v, *keys):
+    """A string value: `v` itself, else the first of `keys` in the dict `v` that holds one (one level down too)."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, list):
+        return next((t for t in (_text(x, *keys) for x in v) if t), None)
+    if isinstance(v, dict):
+        for k in keys:
+            if (t := _text(v.get(k), *keys)) is not None:
+                return t
+    return None
+
+
+def _norm_state(s):
+    s = (s or "unknown").strip().lower()
+    return "running" if s == "running" or s.startswith("up ") or s == "up" else s
+
+
+def _from_json(it):
+    """{id, image, state} of one item of `list --format json`: the shape of the macOS tool (configuration.id, configuration.image.reference,
+    status) and the usual others (id, name, names, image, state, status as text or as an object)."""
+    if not isinstance(it, dict):
+        return None
+    conf = it.get("configuration") if isinstance(it.get("configuration"), dict) else {}
+    cid = _text(conf.get("id")) or _text(it, "id", "ID", "Id", "name", "Name", "names", "Names")
+    if not cid:
+        return None
+    image = _text(conf.get("image"), "reference", "name") or _text(it.get("image") or it.get("Image"), "reference", "name") or ""
+    state = _text(it.get("status") or it.get("Status") or it.get("state") or it.get("State"), "state", "status", "State", "Status")
+    return {"id": cid.lstrip("/"), "image": image, "state": _norm_state(state)}
+
+
+def _table(text):
+    """{id, image, state} of each row of the plain `list` table (columns at the header's positions), or None without such a header."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return None
+    header = lines[0]
+    cols = [(m.group(0).upper(), m.start()) for m in re.finditer(r"\S+(?: \S+)*", header)]
+    names = [n for n, _ in cols]
+    idc = next((n for n in ("NAMES", "NAME", "ID", "CONTAINER ID") if n in names), None)
+    stc = next((n for n in ("STATE", "STATUS") if n in names), None)
+    if not idc or not stc:
+        return None
+    bounds = {n: (s, cols[i + 1][1] if i + 1 < len(cols) else None) for i, (n, s) in enumerate(cols)}
+    cell = lambda ln, n: ln[bounds[n][0]:bounds[n][1]].strip() if n in bounds else ""  # noqa: E731
+    return [{"id": cell(ln, idc), "image": cell(ln, "IMAGE"), "state": _norm_state(cell(ln, stc))} for ln in lines[1:] if cell(ln, idc)]
+
+
+def _image_name(ref):
+    """The image's name without tag, digest and registry or namespace prefix: `docker.io/library/cockpit-worker:latest` -> cockpit-worker."""
+    ref = (ref or "").split("@", 1)[0]
+    last = ref.rsplit("/", 1)[-1]
+    return last.split(":", 1)[0]
+
+
 class Runtime:
     def __init__(self, cfg, run=default_run, spawn=subprocess.Popen):
         self.cfg, self._run, self._spawn = cfg, run, spawn
@@ -140,18 +210,38 @@ class Runtime:
         return self.call("exec", *opts, self.cfg.name, *cmd, timeout=timeout)
 
     # --- the container (4b, 4c, 3k) ----------------------------------------------------------------------
+    def containers(self):
+        """PC-190: every container the tool lists, as dicts {id, image, state} (`state` lower case; 'running' for a running one), read
+        from `list --all --format json` and, when that answer is no JSON list, from the table of `list --all` (ID or NAMES, IMAGE, STATE
+        or STATUS columns). Raises ContainerError when neither can be read."""
+        rc, out = self.call("list", "--all", "--format", "json")
+        items = None if rc else _json_list(out)
+        if items is not None:
+            return [c for c in map(_from_json, items) if c]
+        log.warning("container list --format json gave no JSON list (exit status %s: %s); reading the table", rc, (out or "")[:200])
+        rc2, table = self.call("list", "--all")
+        rows = None if rc2 else _table(table)
+        if rows is None:
+            raise ContainerError(f"container list returned unusable output: {(out or table or '')[:200]}")
+        return rows
+
     def state(self):
         """'running', another status string, or None when the container does not exist."""
-        rc, out = self.call("list", "--all", "--format", "json")
-        if rc:
-            raise ContainerError(f"container list failed: {out}")
-        try:
-            items = json.loads(out or "[]")
-        except ValueError:
-            raise ContainerError(f"container list returned unusable output: {out[:200]}")
-        for it in items:
-            if self.cfg.name in (it.get("configuration", {}).get("id"), it.get("id")):
-                return str(it.get("status", "unknown"))
+        return next((c["state"] for c in self.containers() if c["id"] == self.cfg.name), None)
+
+    def running(self):
+        """PC-190: the id of the running Workers' container, or None when none runs: the container named `cfg.name` when it runs, else
+        the one running container of the Workers' image (`cfg.image` or a project's image of it, any registry prefix). The one probe
+        behind the check of `ckp queue proxy restart` and the binary source of `ckp queue image rebuild`."""
+        cs = self.containers()
+        named = [c for c in cs if c["id"] == self.cfg.name]
+        if named:
+            return self.cfg.name if named[0]["state"] == "running" else None
+        base = _image_name(self.cfg.image)
+        ours = [c for c in cs if c["state"] == "running" and (_image_name(c["image"]) == base or _image_name(c["image"]).startswith(base + "-"))]
+        if len(ours) == 1:
+            log.warning("no container named %s; the running container %s of the image %s is used", self.cfg.name, ours[0]["id"], ours[0]["image"])
+            return ours[0]["id"]
         return None
 
     def run_args(self):
@@ -245,9 +335,9 @@ class Runtime:
         container without network. Never downloads."""
         if os.path.dirname(os.path.abspath(folder)) != os.path.abspath(self.cfg.area):
             raise ValueError(f"{folder} is not directly inside the area {self.cfg.area}")
-        if self.state() == "running":
+        if cid := self.running():
             guest = f"/area/{os.path.basename(folder)}"
-            steps = [("exec", self.cfg.name, "cp", CLAUDE_IN_IMAGE, f"{guest}/claude"), ("exec", self.cfg.name, f"{guest}/claude", "--version")]
+            steps = [("exec", cid, "cp", CLAUDE_IN_IMAGE, f"{guest}/claude"), ("exec", cid, f"{guest}/claude", "--version")]
         else:
             base = ("run", "--rm", "--network", "none", "-v", f"{folder}:/out", self.cfg.image)
             steps = [base + ("cp", CLAUDE_IN_IMAGE, "/out/claude"), base + ("/out/claude", "--version")]
@@ -430,12 +520,12 @@ class Runtime:
         return (f"{c.container} exec {c.name} pkill -f {relay_path}; "
                 f"{c.container} exec -d {c.name} {' '.join(self._relay_cmd(relay_path))}")
 
-    def relay_get(self, path, timeout=5):
-        """PC-188: GET `path` from inside the container at the relay's loopback address, the Workers' only path to the proxy; the body of
-        a 200 answer. Raises ContainerError when the request does not get one."""
+    def relay_get(self, path, timeout=5, container=None):
+        """PC-188: GET `path` from inside the container (`container`, default `cfg.name`) at the relay's loopback address, the Workers'
+        only path to the proxy; the body of a 200 answer. Raises ContainerError when the request does not get one."""
         code = ("import http.client as h;c=h.HTTPConnection('127.0.0.1',%d,timeout=%d);c.request('GET',%r);r=c.getresponse();"
                 "print(r.status);print(r.read().decode(errors='replace'))" % (self.cfg.relay_port, timeout, path))
-        rc, out = self.call("exec", self.cfg.name, "python3", "-c", code, timeout=timeout + 10)
+        rc, out = self.call("exec", container or self.cfg.name, "python3", "-c", code, timeout=timeout + 10)
         status, _, body = (out or "").partition("\n")
         if rc or status.strip() != "200":
             raise ContainerError(f"GET {path} through the relay: {(out or '').strip()[-200:] or f'exit status {rc}'}")

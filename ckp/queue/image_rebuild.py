@@ -144,9 +144,10 @@ def rebuild(rt, read_state, repo, *, by=None, ref=None, apply=False, action_log=
     try:
         ids = {r: rt.image_id(r) for r in refs}
         container = rt.state()
+        running = rt.running()   # PC-190: the probe the proxy restart's check uses
     except ContainerError as e:
         return _refusal(f"the images or the container cannot be read ({e})")
-    plan = {"context": files + [BINARY], "binary_from": "the running container" if container == "running" else f"the image {rt.cfg.image}",
+    plan = {"context": files + [BINARY], "binary_from": f"the running container {running}" if running else f"the image {rt.cfg.image}",
             "build": refs, "previous": [previous(r) for r in refs if ids[r]], "container": container, "proxy": PROXY}
     if not apply:
         return _result(True, {"dry_run": True, "rebuilt": False, "before": {"images": ids}, "plan": plan})

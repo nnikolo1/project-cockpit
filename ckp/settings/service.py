@@ -166,16 +166,52 @@ def show(scope, name=None, *, config=None):
         return _result(False, error=str(e))
 
 
-def default_action_log(scope, name):
+def viewer_projects_file(agents_dir=None, env=None):
+    """PC-190: the `--projects` file of the viewer's installed job (`<agents_dir>/<viewer label>.plist`, default the user's LaunchAgents),
+    or None when there is no such job or argument."""
+    import plistlib
+    from ckp.queue import launchd
+    if agents_dir is None:
+        from ckp.adapters.launchctl import Launchctl
+        agents_dir = Launchctl().agents_dir()
+    f = pathlib.Path(agents_dir) / f"{launchd.viewer_label(env or os.environ.get('CP_ENV') or launchd.PRODUCTION)}.plist"
+    try:
+        job = plistlib.loads(f.read_bytes())
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    args = job.get("ProgramArguments") if isinstance(job, dict) else None
+    if not isinstance(args, list) or "--projects" not in args[:-1]:
+        return None
+    return os.path.expanduser(str(args[args.index("--projects") + 1]))
+
+
+def _default_project(projects_file):
+    """The default project of a viewer's projects file (as the viewer reads it, ckp/api/context.projects_from_file), or None."""
+    from ckp.api import context
+    try:
+        with open(projects_file, encoding="utf-8") as fh:
+            projects, default = context.projects_from_file(json.load(fh))
+    except (OSError, ValueError) as e:
+        log.warning("the viewer's projects file %s gives no default project: %s", projects_file, e)
+        return None
+    return next(p for p in projects if p["name"] == default)
+
+
+def default_action_log(scope, name, *, projects_file=None, registry_home=None):
     """The action log of today's code (ckp/api/queue.action_log_path; its single location is a later decision): a project's own log for
-    the project scope; else the viewer's default project's, or, outside the viewer, the first project of the registry; None without one."""
+    the project scope; else the viewer's default project's: in the viewer its registered projects, outside it (PC-190) the default
+    project of the `--projects` file of the viewer's job (`projects_file`, default `viewer_projects_file()`), else the first project of
+    the registry; None without any."""
     from ckp.api import context, queue   # late: the settings package does not load the viewer's API layer to read a setting
     from ckp.store import registry
     if scope == "project":
         return queue.action_log_path({"name": name})
     if context.PROJECTS:
         return queue.action_log_path(context.proj())
-    first = next(iter(registry.load()), None)
+    pf = projects_file or viewer_projects_file()
+    if pf and (p := _default_project(pf)):
+        return queue.action_log_path(p)
+    first = next(iter(registry.load(registry_home)), None)
     return queue.action_log_path(first) if first else None
 
 
