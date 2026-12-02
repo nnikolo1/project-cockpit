@@ -33,6 +33,11 @@ class HostProbes(abc.ABC):
     def keep_awake_prefix(self) -> list:
         """The command words that keep the host from sleeping while the command after them runs; [] if there are none."""
 
+    def socket_holders(self, path):
+        """PC-174: {pid: number of open descriptors on the Unix socket `path`} (the listening one and, where the OS names them by the
+        path, the accepted connections); None if the host cannot tell."""
+        return None
+
 
 class MacOSHostProbes(HostProbes):
     def __init__(self, cmd=_cmd):
@@ -59,6 +64,20 @@ class MacOSHostProbes(HostProbes):
 
     def keep_awake_prefix(self) -> list:
         return ["caffeinate", "-i"]
+
+    def socket_holders(self, path):
+        # `lsof -F pn` prints "p<pid>" before the files of a process and "n<name>" per file; on macOS an accepted connection of a Unix
+        # socket carries the listener's path, so the listener's count is 1 + its open connections
+        out = self.cmd("lsof", "-n", "-U", "-F", "pn")
+        if out is None:
+            return None
+        held, pid = {}, None
+        for line in out.splitlines():
+            if line[:1] == "p":
+                pid = int(line[1:])
+            elif line[:1] == "n" and line[1:] == str(path) and pid is not None:
+                held[pid] = held.get(pid, 0) + 1
+        return held
 
 
 class UnknownHostProbes(HostProbes):

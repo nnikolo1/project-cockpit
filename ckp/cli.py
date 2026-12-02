@@ -10,9 +10,10 @@
 
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
+    ckp queue proxy restart --token-file F [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-174)
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
 
-`deploy` is a dry run unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
+`deploy` and `queue proxy restart` are dry runs unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
 every applied deploy writes a line to the deploy log (<home>/deploy-log.jsonl) and pings the heartbeat job `deploy-<project>`. A new tag is
 published as a GitHub Release with the archive of the tagged tree; `--from-release` installs from that asset instead of the clone.
 Exit status: 0 ok, 1 the result is not ok, 2 usage (`heartbeat run`: the command's own exit status).
@@ -220,6 +221,46 @@ def _settings_parser(sub):
         p.set_defaults(func=cmd_settings)
 
 
+# --- ckp queue proxy restart (PC-174): the same function as the page will call, ckp/queue/proxy_restart ---
+def cmd_queue_proxy_restart(a, probes=None):
+    import os
+    from ckp.queue import proxy_restart, runtime
+    from ckp.settings import service
+    from ckp.store import layout
+    root = layout.queue(a.data_root or layout.QUEUE_ROOT)
+    state = a.state or str(root["state"])
+    if probes is None:
+        # the new proxy runs `python -m dispatcher.proxy` from this command's own code (the deployed release), as the job's PYTHONPATH does
+        code = str(pathlib.Path(__file__).resolve().parents[1])
+        os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (code, os.environ.get("PYTHONPATH")) if p)
+        probes = proxy_restart.real_probes(a.socket or str(root["socket"]), a.token_file, a.usage_file or str(root["usage"]), state,
+                                           a.image_workers or runtime.Config.image_workers)
+    action_log = a.action_log
+    if a.apply and not action_log:
+        try:
+            action_log = service.default_action_log("global", None)
+        except Exception as e:  # noqa: BLE001 - no project to log under: the function refuses
+            log.warning("no default action log: %s", e)
+    return _out(proxy_restart.restart(probes, by=a.by, ref=a.ref, apply=a.apply, action_log=action_log))
+
+
+def _queue_parser(sub):
+    q = sub.add_parser("queue", help="the task queue's host processes").add_subparsers(dest="sub", required=True)
+    px = q.add_parser("proxy", help="the host proxy of the Workers").add_subparsers(dest="action", required=True)
+    p = px.add_parser("restart", help="restart the proxy while no Worker runs, so that its deployed code goes live (a dry run unless --apply)")
+    p.add_argument("--token-file", required=True, help="the proxy's credential file, as the Dispatcher's job passes it")
+    p.add_argument("--data-root", help="the queue's data root (default: the Dispatcher's, see ckp/store/layout.py)")
+    p.add_argument("--state", help="the Dispatcher's state file (default: in the data root)")
+    p.add_argument("--socket", help="the proxy's socket (default: in the data root)")
+    p.add_argument("--usage-file", help="the proxy's usage file (default: in the data root)")
+    p.add_argument("--image-workers", type=int, help="the Worker users in the image (default: the runtime's)")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--by", choices=("owner", "interactive"), help="required with --apply")
+    p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction, e.g. F-1387")
+    p.add_argument("--action-log", help="the action log the restart is written to (default: as for `ckp settings set`)")
+    p.set_defaults(func=cmd_queue_proxy_restart)
+
+
 # --- ckp task (PC-140 slice 2, part B) ---
 def _task_project(a):
     """The project record of the task commands: from the registry when it has `a.project`, else from --repo/--short."""
@@ -379,6 +420,7 @@ def build_parser():
     _project_parser(sub)
     _add_task_parsers(sub)
     _settings_parser(sub)
+    _queue_parser(sub)
     return p
 
 

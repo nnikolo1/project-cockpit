@@ -124,6 +124,8 @@
   {"path": "ckp/queue/quota.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/quota.py (refactoring slice 2); dispatcher/quota.py is now a shim"},
   {"path": "ckp/queue/runtime.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/runtime.py (refactoring slice 2); dispatcher/runtime.py is now a shim"},
   {"path": "ckp/queue/tasks.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/tasks.py (refactoring slice 2); dispatcher/tasks.py is now a shim"},
+  {"path": "ckp/queue/proxy_restart.py", "module": "taskqueue/dispatcher", "basis": "the restart of the host proxy while no Worker runs, behind `ckp queue proxy restart` (PC-174); its test is tests/dispatcher/test_proxy_restart.py"},
+  {"path": "tests/dispatcher/test_proxy_restart.py", "module": "taskqueue/dispatcher", "basis": "tests of ckp/queue/proxy_restart.py and its command (PC-174)"},
   {"path": "tools/stats_cache_usage.py", "module": "taskqueue/dispatcher", "basis": "imports the statistics cache's daily aggregates the Token Usage page reads, next to the transcript collector; its test is tests/tools/test_stats_cache_usage.py"},
   {"path": "tools/transcript_usage.py", "module": "taskqueue/dispatcher", "basis": "collects the token counts the Token Usage page reads, next to the quota collector; its test is tests/tools/test_transcript_usage.py"},
   {"path": "dispatcher/note.py", "module": "taskqueue", "candidates": ["taskqueue/dispatcher", "taskqueue/worker"], "basis": "the good-bye note format is read by the Dispatcher and written by the Workers; its test tests/dispatcher/test_note.py follows it"},
