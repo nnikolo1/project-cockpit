@@ -131,3 +131,7 @@ Default for every project: go for classes any time the project justifies it (own
 ## A state change is checked before the next step records it (standing policy, owner, 2026-12-01)
 
 Default for every project: a step that changes state (files or releases a task, merges, deploys, writes a setting) is checked for success before any later step logs it as done: the issue id, the `applied` value or the exit status must be present, or the chain stops. A command chain never logs a result it did not see; a filter on the output (`tail`, `grep`) is no check (owner, 2026-12-01: "make this a standing policy for all projects"; occasion: a failed filing was logged as filed with an empty number).
+
+## A standing sanction for the deploy of a tested batch (constitutional amendment, owner, 2026-12-02)
+
+Default for every project (the full text is in the constitution, section "A pending deployment blocks every start"): the Owner sanctions in advance every deploy of a tested batch to production: the merged main branch passes the tests and the test environment, the dry run is clean, and no Worker runs; the Interactive Agent then deploys without asking and records the deploy. It does not reach what always needs the Owner's explicit approval (DDL, configuration, the constitution, instruction files and other policy documents); a deploy outside these conditions needs the sanction for that deploy; the Owner can withdraw it at any time (owner, 2026-12-02: "I agree" that it applies to all projects).
