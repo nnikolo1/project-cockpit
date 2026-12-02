@@ -64,6 +64,10 @@ Only the Python version installed on the owner's machine is supported and tested
 
 A released task that is blocked by a task which is not yet merged is never assigned to a Worker (owner, 2026-11-25, constitutional amendment): a task's blockers are its relations "blocked by"; the task counts as blocked until every blocker is merged (a blocker that is open in any other state, failed or cancelled keeps it blocked until it is merged or the owner removes the relation); the Dispatcher skips blocked tasks when it chooses, and the Cockpit shows them as blocked. A blocked task may be released: release states the owner's decision, the blockers state the order.
 
+## A pending deployment blocks every start (owner, 2026-12-02)
+
+A deployment to production is a task of type `deployment`. It is never assigned to a Worker: the Interactive Agent works it with `ckp deploy`, and only the Owner releases it; the release is the Owner's sanction. While a deployment task is released and not yet merged or cancelled, the Dispatcher starts no new Worker in any project (the Dispatcher is shared); running Workers finish, then the deploy runs. The effect is derived, never stored as blocker relations, and ends the moment the task is merged or cancelled (owner, 2026-12-02, constitutional amendment).
+
 ## Design stance: a tool like git, for several repositories (owner, 2026-11-25)
 
 In every design discussion for the Project cockpit, think of it as a tool similar to git: a tool in its own right that is used as part of the tooling of other projects and must support several code repositories of the same owner at once (owner, 2026-11-25, standing rule). A design that assumes one project, or the Cockpit's own repository as the only case, is corrected before it is proposed: where data lives, what a setting applies to, what a command or an API takes, and what a view shows are all stated per project, with the single-project setup as the special case.

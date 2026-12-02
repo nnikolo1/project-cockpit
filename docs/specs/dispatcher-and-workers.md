@@ -92,6 +92,7 @@ Every requirement below is the owner's own statement or was approved by the owne
 - 7d. Open: a Linux machine as host (PC-73).
 - 7e. Open: the project field of an entry that belongs to no task (the heartbeat, 3g).
 - 7f. Open: where the settings file lives once there is one data root (6a says: the Cockpit's local data folder, outside git).
+- 8. Tasks of type `deployment` are never started by the Dispatcher; while one is released and unmerged, the Dispatcher starts no new Worker at all (constitution, "A pending deployment blocks every start"; owner, 2026-12-02).
 
 ## Approach
 
