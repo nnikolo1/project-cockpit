@@ -310,3 +310,14 @@ def test_actor_problem():
     assert "--ref" in task_store.actor_problem("interactive", "12")
     assert "--by" in task_store.actor_problem(None, None)
     assert "--by" in task_store.actor_problem("worker", None)
+
+
+def test_a_new_task_never_takes_a_number_below_the_first_setting(conn, monkeypatch):
+    """The closed legacy tasks are not imported but keep their numbers: the `first` setting is the floor of new numbers (cut-over, 2026-12-03)."""
+    monkeypatch.setattr(D, "_first", lambda project: 210)
+    r = D.file_task(store(conn), PROJECT, "after the legacy ones", "text", ["type:feature"])
+    assert r["ok"] and r["data"]["number"] == 210
+    r2 = D.file_task(store(conn), PROJECT, "and the next", "text", ["type:feature"])
+    assert r2["ok"] and r2["data"]["number"] == 211
+    monkeypatch.setattr(D, "_first", lambda project: 1)
+    assert D.file_task(store(conn), PROJECT, "a floor below the highest changes nothing", "text", ["type:feature"])["data"]["number"] == 212

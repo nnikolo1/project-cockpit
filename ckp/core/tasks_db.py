@@ -172,6 +172,18 @@ def _fields_of(labels):
     return out
 
 
+def _first(project):
+    """The project's `first` setting: the lowest number a new task may take. The closed legacy tasks are not imported but keep their
+    numbers, so a new task never reuses one (found at the cut-over, 2026-12-03: PC-199 would have been a second PC-199)."""
+    try:
+        from ckp.settings import service
+        got = service.get("first", "project", project.get("name") or project.get("short"))
+        return int(got["data"]["value"]) if got["ok"] else 1
+    except Exception:   # noqa: BLE001 - an unreadable setting must not stop filing; the highest number still counts
+        log.warning("the setting first of %s could not be read", project.get("name"))
+        return 1
+
+
 @_safe
 def file_task(store, project, title, body, labels=(), *, model=None, effort=None, priority=None, blocked_by=()):
     """File an embryo with its type, priority (default 2), module, request and blockers (blocker rows only). Refused as in
@@ -200,8 +212,11 @@ def file_task(store, project, title, body, labels=(), *, model=None, effort=None
             return _result(False, error=f"unknown blocker {b!r}")
     req = {"model": model, "effort_level": effort}
     req = {k: (None if v in M.CLEAR else v) for k, v in req.items()}
-    tid = _gate(W.file_task(store.conn, _pid(project), title.strip(), body or "", f["type"], 2 if priority is None else priority,
-                            store.actor, module=f.get("module"), detail=_on(store, "filed"), **req))["task_id"]
+    pid = _pid(project)
+    highest = max((W._number(r[0], pid) for r in store.conn.execute("SELECT task_id FROM task WHERE project_id=?", (pid,))), default=0)
+    tid = _gate(W.file_task(store.conn, pid, title.strip(), body or "", f["type"], 2 if priority is None else priority,
+                            store.actor, module=f.get("module"), detail=_on(store, "filed"), number=max(highest + 1, _first(project)),
+                            **req))["task_id"]
     for b in blocked_by:
         r = W.add_dependency(store.conn, b, tid, store.actor)
         if not r["ok"]:
