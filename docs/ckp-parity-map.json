@@ -357,6 +357,10 @@
    "target": "ckp task export-legacy",
    "basis": "already on the new structure"
   },
+  "command:ckp task import": {
+   "target": "ckp task import",
+   "basis": "already on the new structure"
+  },
   "command:ckp task file": {
    "target": "ckp task file",
    "basis": "already on the new structure"

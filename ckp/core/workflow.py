@@ -167,10 +167,35 @@ def _fields(conn, row):
 # --- writes
 
 @_gate
-def file_task(conn, project_id, title, description, type, class_, priority, actor, module=None, deadline=None, parent=None,
-              number=None, at=None):
-    """File a task (an embryo) and its creation event. The number is the project's highest plus one unless given."""
+def add_project(conn, project_id, name, repo, actor):
+    """Add a project row; the same row again is no change, a different row under the same id is refused."""
     _actor(actor, WRITERS)
+    for k, v in (("id", project_id), ("name", name), ("repo", repo)):
+        if not isinstance(v, str) or not v.strip():
+            raise Refused(f"a project needs its {k}")
+
+    def work():
+        row = _one(conn, "SELECT * FROM project WHERE id=?", (project_id,))
+        if row is not None:
+            if (row["name"], row["repo"]) != (name, repo):
+                raise Refused(f"project {project_id} exists already as {row['name']} ({row['repo']})")
+            return False
+        conn.execute("INSERT INTO project (id, name, repo) VALUES (?,?,?)", (project_id, name, repo))
+        return True
+
+    added = _write(conn, work)
+    log.info("project %s %s by %s", project_id, "added" if added else "exists already", actor)
+    return {"project_id": project_id, "added": added}
+
+
+@_gate
+def file_task(conn, project_id, title, description, type, class_, priority, actor, module=None, deadline=None, parent=None,
+              number=None, at=None, detail=None):
+    """File a task (an embryo) and its creation event. The number is the project's highest plus one unless given; `detail`
+    (the import's note on the creation) replaces the default `filed by <actor>`."""
+    _actor(actor, WRITERS)
+    if detail is not None and not isinstance(detail, str):
+        raise Refused("detail must be text")
     stamp = _stamp(at)
 
     def work():
@@ -190,7 +215,7 @@ def file_task(conn, project_id, title, description, type, class_, priority, acto
         _fields(conn, row)
         row["text_hash"] = text_hash(title, description)
         conn.execute(f"INSERT INTO task ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
-        conn.execute("INSERT INTO event (at, task_id, transition_id, detail) VALUES (?,?,NULL,?)", (stamp, task_id, f"filed by {_who(actor)}"))
+        conn.execute("INSERT INTO event (at, task_id, transition_id, detail) VALUES (?,?,NULL,?)", (stamp, task_id, detail or f"filed by {_who(actor)}"))
         return task_id
 
     task_id = _write(conn, work)

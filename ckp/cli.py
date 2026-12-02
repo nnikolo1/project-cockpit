@@ -10,6 +10,8 @@
 
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
+    ckp task import --project P --db FILE [--repo OWNER/NAME --short S] [--by owner|interactive]
+                    [--default-type T --default-class C --default-priority N] [--apply]   (PC-182: a plan unless --apply)
     ckp queue proxy restart --token-file F [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-174)
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
     ckp jobs apply quota|token-inputs [--apply] [--cockpit-dir D --python P --projects-file F --action-log F]   (PC-175)
@@ -33,7 +35,7 @@ from ckp.adapters.deploy import GitDeployAdapter
 from ckp.adapters import browser, notify
 from ckp.core import deploy as core_deploy
 from ckp.core import environments as core_environments
-from ckp.core import legacy_tasks
+from ckp.core import legacy_import, legacy_tasks
 from ckp.core import monitor
 from ckp.core import projects as core_projects
 from ckp.core import tasks as core_tasks
@@ -417,6 +419,16 @@ def cmd_task_export_legacy(a, run=None):
     return 0
 
 
+def cmd_task_import(a, run=None, now=None):
+    """PC-182: the legacy tasks into the workflow database; the plan only, unless --apply (ckp/core/legacy_import.py)."""
+    proj = _task_project(a)
+    if proj is None:
+        return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
+    proj = dict(proj, short=proj.get("short") or a.short)
+    defaults = {"type": a.default_type, "class": a.default_class, "priority": a.default_priority}
+    return _out(legacy_import.run_import(proj, a.db, apply=a.apply, by=a.by, defaults=defaults, now=now, run=run))
+
+
 def _add_task_parsers(sub):
     t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, cancel, close").add_subparsers(dest="sub", required=True)
 
@@ -459,6 +471,15 @@ def _add_task_parsers(sub):
     common(p)
     p.add_argument("--out", help="the file to write (default: standard output)")
     p.set_defaults(func=cmd_task_export_legacy)
+    p = t.add_parser("import", help="the legacy tasks into the workflow database through the gate (a plan unless --apply)")
+    common(p)
+    p.add_argument("--db", required=True, help="the workflow database file")
+    p.add_argument("--by", default="interactive", choices=("owner", "interactive"), help="the actor of the import's writes")
+    p.add_argument("--default-type", help="the type of the tasks that lack one (named by the owner; no default is proposed)")
+    p.add_argument("--default-class", choices=("must", "nice"), help="the class of the tasks that lack one")
+    p.add_argument("--default-priority", type=int, choices=(1, 2, 3), help="the priority of the tasks that lack one")
+    p.add_argument("--apply", action="store_true", help="back up the database, write, re-read and compare the counts")
+    p.set_defaults(func=cmd_task_import)
 
 
 def build_parser():

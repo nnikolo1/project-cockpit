@@ -68,6 +68,8 @@
   {"path": "tests/ckp/store/test_taskdb.py", "module": "persistence/database", "basis": "tests of ckp/store/taskdb.py and its migrations (PC-162)"},
   {"path": "ckp/core/workflow.py", "module": "persistence/database", "basis": "the gate: the single writer over the workflow-state database (PC-165, ADR 0023)"},
   {"path": "tests/ckp/core/test_core_workflow.py", "module": "persistence/database", "basis": "tests of ckp/core/workflow.py, the gate (PC-165)"},
+  {"path": "ckp/core/legacy_import.py", "module": "persistence/database", "basis": "`ckp task import`: the legacy tasks into the workflow database through the gate, a plan before it is applied (PC-182, ADR 0023)"},
+  {"path": "tests/ckp/core/test_legacy_import.py", "module": "persistence/database", "basis": "tests of ckp/core/legacy_import.py and `ckp task import` (PC-182)"},
   {"path": "tests/ckp/store/test_taskdb_job.py", "module": "persistence/database", "basis": "tests of migration 0002, the job table (PC-169)"},
   {"path": "tests/ckp/core/test_core_workflow_jobs.py", "module": "persistence/database", "basis": "tests of the gate's job functions: record_job, jobs, usage (PC-169)"},
   {"path": "tests/ckp/store/test_taskdb_quota.py", "module": "persistence/database", "basis": "tests of migration 0003, the quota_reading table and the task type deployment (PC-171)"},
