@@ -37,9 +37,18 @@ def task_id_of(project, number):
     return f"{project.get('short') or project['repo'].split('/')[1]}-{number}"
 
 
+def _after(labels, prefix):
+    return next((l[len(prefix):] for l in labels if l.startswith(prefix)), None)
+
+
 def _view(t, short, with_text=False):
+    """A task as `list` and `show` give it; the fields from `type` on are the label equivalents ckp/core/tasks_db.py gives too (PC-198)."""
+    labels = t["labels"]
     d = dict(id=f"{short}-{t['number']}", number=t["number"], title=t["title"], stage=t["stage"], priority=t["prio"] or 2,
-             deadline=t["deadline"], labels=t["labels"], url=t["url"], blocked_by=t["blockedBy"], filed_by=t["filed_by"])
+             deadline=t["deadline"], labels=labels, url=t["url"], blocked_by=t["blockedBy"], filed_by=t["filed_by"],
+             type=_after(labels, "type:"), module=_after(labels, "module:"), levels=t["levels"],
+             blockers=[f"{short}-{n}" for n in t["blocker_numbers"]], parent=t["parent_id"], analysis=t.get("analysis"),
+             **{"class": "must" if "must" in labels else "nice" if "nice" in labels else None})
     if with_text:
         d["text"] = t["text"]
     return d
@@ -49,6 +58,11 @@ def _derived(project, run):
     src, short = _source(project, run)
     issues, events = src._issues()
     tasks, _ = L.derive(issues, events, {}, src.manager, [], False)
+    by_number = {i["number"]: i for i in issues}
+    for t in tasks:
+        i = by_number[t["number"]]
+        t["blocker_numbers"] = sorted(i.get("blocked_by") or [])
+        t["parent_id"] = f"{short}-{i['parent']}" if i.get("parent") is not None else None
     return src, short, tasks
 
 
@@ -128,11 +142,11 @@ def file_task(project, title, body, labels=(), *, model_level=None, effort_level
         return _result(False, error=f"{type(e).__name__}: {e}")
 
 
-def release_task(project, task_id, apply=False, *, model_level=None, effort_level=None, run=_run, store=None):
+def release_task(project, task_id, apply=False, *, model_level=None, effort_level=None, run=_run):
     """Release an embryo for the interactive agent (owner, 2026-11-28): add the label `released` and, when given, set the levels the task
     requests (priority and deadline stay the owner's). Refused unless the task is an embryo whose latest authority analysis is `clear`, and
-    for an unknown level or a missing level label. A dry run unless `apply`; the result holds the labels before and after. With a live
-    task `store` the levels go through the gate (see `set_levels`); the release itself stays on the hosting service until the cut-over."""
+    for an unknown level or a missing level label. A dry run unless `apply`; the result holds the labels before and after. The release
+    in the workflow database is ckp/core/tasks_db.py (PC-198)."""
     try:
         src, short, tasks = _derived(project, run)
         number = int(src._number(task_id))
@@ -145,12 +159,11 @@ def release_task(project, task_id, apply=False, *, model_level=None, effort_leve
             return _result(False, error=f"{short}-{number}: authority analysis is {t.get('analysis') or 'not recorded'}; only a clear task can be released")
         levels = None
         if model_level is not None or effort_level is not None:
-            levels = set_levels(project, f"{short}-{number}", model_level, effort_level, apply, current=t, run=run, store=store)
+            levels = set_levels(project, f"{short}-{number}", model_level, effort_level, apply, current=t, run=run)
             if not levels["ok"]:
                 return levels
         before = sorted(t["labels"])
-        labelled = levels and store is None   # with a live store the levels are the gate's fields, not labels
-        after = sorted({*(levels["data"]["after"] if labelled else before), "released"})
+        after = sorted({*(levels["data"]["after"] if levels else before), "released"})
         data = {"id": f"{short}-{number}", "before": before, "after": after, "applied": bool(apply),
                 **({"levels": levels["data"]["levels"]} if levels else {})}
         if apply:

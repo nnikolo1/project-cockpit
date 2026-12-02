@@ -11,6 +11,9 @@
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
     ckp task file|release|set ... [--model-level cheap|standard|strong|none] [--effort-level low|medium|high|xhigh|max|none]   (PC-193)
     ckp task labels --project P [--apply]           (the eight level labels the repository lacks; --apply creates exactly those)
+    ckp task ... [--db FILE --by owner|interactive [--ref F-n]]   (PC-198: the store is the project setting task_store, github or
+                                                    database; under database every write goes through the gate as --by)
+    ckp task file ... [--priority N] [--blocked-by ID ...]   (database store only)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
     ckp task import --project P --db FILE [--repo OWNER/NAME --short S] [--by owner|interactive]
                     [--default-type T --default-class C --default-priority N] [--apply]   (PC-182: a plan unless --apply)
@@ -449,19 +452,48 @@ def _task_project(a):
     return {"name": a.project, "repo": a.repo, "short": a.short or a.repo.split("/")[1]}
 
 
-def _task_cmd(a, fn, *args, run=None):
+WRITES = ("file_task", "comment", "release_task", "set_levels", "cancel_task", "close_task")   # under `database`: --by is required
+
+
+def _task_cmd(a, name, *args, run=None, db_only=None, **kw):
+    """Run the task function `name` against the project's store (the setting task_store, PC-198): ckp/core/tasks.py for github,
+    ckp/core/tasks_db.py over the workflow database for database. `db_only`: options only the database store takes ({name: value})."""
+    from ckp.core import task_store
     proj = _task_project(a)
     if proj is None:
         return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
-    return _out(fn(proj, *args, **({"run": run} if run else {})))
+    if getattr(a, "by", None) is not None and (bad := task_store.actor_problem(a.by, a.ref)):
+        return _out({"ok": False, "error": bad, "data": None})
+    where = task_store.for_command(proj, db=getattr(a, "db", None))
+    if not where["ok"]:
+        return _out(where)
+    given = {k: v for k, v in (db_only or {}).items() if v}
+    if where["data"]["store"] == task_store.GITHUB:
+        if given:
+            return _out({"ok": False, "data": None, "error": f"{', '.join('--' + k.replace('_', '-') for k in given)}: only with the task store "
+                                                              "database; on GitHub the owner sets them"})
+        return _out(getattr(core_tasks, name)(proj, *args, **kw, **({"run": run} if run else {})))
+    from ckp.core import tasks_db
+    from ckp.store import taskdb
+    if name in WRITES and (bad := task_store.actor_problem(getattr(a, "by", None), getattr(a, "ref", None))):
+        return _out({"ok": False, "error": bad, "data": None})
+    try:
+        conn = taskdb.open_db(where["data"]["db"])
+    except Exception as e:  # noqa: BLE001 - a newer schema or an unreadable file is the command's failure, not a traceback
+        log.exception("workflow database not opened")
+        return _out({"ok": False, "data": None, "error": f"the workflow database {where['data']['db']} could not be opened: {type(e).__name__}: {e}"})
+    try:
+        return _out(getattr(tasks_db, name)(tasks_db.Store(conn, getattr(a, "by", None), getattr(a, "ref", None)), proj, *args, **kw, **given))
+    finally:
+        conn.close()
 
 
 def cmd_task_list(a, run=None):
-    return _task_cmd(a, core_tasks.list_tasks, a.state, run=run)
+    return _task_cmd(a, "list_tasks", a.state, run=run)
 
 
 def cmd_task_show(a, run=None):
-    return _task_cmd(a, core_tasks.get_task, a.id, run=run)
+    return _task_cmd(a, "get_task", a.id, run=run)
 
 
 def _levels(a):
@@ -469,45 +501,34 @@ def _levels(a):
 
 
 def cmd_task_file(a, run=None):
-    proj = _task_project(a)
-    if proj is None:
-        return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
-    return _out(core_tasks.file_task(proj, a.title, a.body, a.label, **_levels(a), **({"run": run} if run else {})))
+    return _task_cmd(a, "file_task", a.title, a.body, a.label, **_levels(a), run=run,
+                     db_only={"priority": a.priority, "blocked_by": a.blocked_by})
 
 
 def cmd_task_comment(a, run=None):
-    return _task_cmd(a, core_tasks.comment, a.id, a.text, run=run)
-
-
-def _level_cmd(a, fn, *args, run=None, **kw):
-    """A task command that may set the levels: through the task store when it is live (TASK_STORE, the cut-over), else the labels."""
-    proj = _task_project(a)
-    if proj is None:
-        return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
-    kw = dict(kw, **_levels(a), **({"run": run} if run else {}), **({"store": TASK_STORE} if TASK_STORE is not None else {}))
-    return _out(fn(proj, *args, **kw))
+    return _task_cmd(a, "comment", a.id, a.text, run=run)
 
 
 def cmd_task_release(a, run=None):
-    return _level_cmd(a, core_tasks.release_task, a.id, a.apply, run=run)
+    return _task_cmd(a, "release_task", a.id, a.apply, **_levels(a), run=run)
 
 
 def cmd_task_set(a, run=None):
     """PC-193: set or clear the model and effort levels of a task that is not yet WIP (a dry run unless --apply)."""
-    return _level_cmd(a, core_tasks.set_levels, a.id, apply=a.apply, run=run)
+    return _task_cmd(a, "set_levels", a.id, apply=a.apply, **_levels(a), run=run)
 
 
 def cmd_task_labels(a, run=None):
     """PC-193: the level labels the project's repository lacks; with --apply, create exactly those."""
-    return _task_cmd(a, core_tasks.level_labels, a.apply, run=run)
+    return _task_cmd(a, "level_labels", a.apply, run=run)
 
 
 def cmd_task_cancel(a, run=None):
-    return _task_cmd(a, core_tasks.cancel_task, a.id, a.apply, run=run)
+    return _task_cmd(a, "cancel_task", a.id, a.apply, run=run)
 
 
 def cmd_task_close(a, run=None):
-    return _task_cmd(a, core_tasks.close_task, a.id, a.apply, run=run)
+    return _task_cmd(a, "close_task", a.id, a.apply, run=run)
 
 
 def cmd_task_export_legacy(a, run=None):
@@ -550,50 +571,60 @@ def _add_task_parsers(sub):
     t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, set (the levels), labels, "
                        "cancel, close").add_subparsers(dest="sub", required=True)
 
-    def common(p):
+    def common(p, store=False):
         p.add_argument("--project", required=True)
         p.add_argument("--repo", help="OWNER/NAME, when the project is not in the registry")
         p.add_argument("--short", help="task-id prefix (default: the repository name)")
+        if store:   # PC-198: the store is the project's setting task_store (github or database)
+            p.add_argument("--db", help="the workflow database (default: <home>/workflow.db); used when task_store is database")
+            p.add_argument("--by", choices=("owner", "interactive"), help="the actor of a write to the database (required there)")
+            p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction, e.g. F-1262")
     p = t.add_parser("list")
-    common(p)
+    common(p, True)
     p.add_argument("--state")
     p.set_defaults(func=cmd_task_list)
     p = t.add_parser("show")
-    common(p)
+    common(p, True)
     p.add_argument("id")
     p.set_defaults(func=cmd_task_show)
     p = t.add_parser("file")
-    common(p)
+    common(p, True)
     p.add_argument("--title", required=True)
     p.add_argument("--body", default="")
-    p.add_argument("--label", action="append", default=[])
+    p.add_argument("--label", action="append", default=[],
+                   help="a label; with the database store type:<T>, must|nice and module:<M> are the task's type, class and module")
+    p.add_argument("--priority", type=int, choices=(1, 2, 3), help="database store only: the priority (default 2)")
+    p.add_argument("--blocked-by", action="append", default=[], help="database store only: a task that blocks the new one (repeatable)")
     level_options(p)
     p.set_defaults(func=cmd_task_file)
-    p = t.add_parser("comment")
-    common(p)
+    p = t.add_parser("comment", help="a comment on the task's issue; with the database store (no comments there) an analysis record: "
+                     "the marker <!-- analysis: clear DATE --> (or flagged, stale) as a brief compliance, any other text as a research "
+                     "record with the text as its detail")
+    common(p, True)
     p.add_argument("id")
     p.add_argument("--text", required=True)
     p.set_defaults(func=cmd_task_comment)
     p = t.add_parser("release", help="release a clear embryo, with its levels when given (a dry run unless --apply)")
-    common(p)
+    common(p, True)
     p.add_argument("id")
     p.add_argument("--apply", action="store_true")
     level_options(p)
     p.set_defaults(func=cmd_task_release)
     p = t.add_parser("set", help="set or clear the model and effort levels of a task not yet WIP (a dry run unless --apply)")
-    common(p)
+    common(p, True)
     p.add_argument("id")
     p.add_argument("--apply", action="store_true")
     level_options(p)
     p.set_defaults(func=cmd_task_set)
     p = t.add_parser("labels", help="the eight level labels the repository lacks; --apply creates exactly those (a dry run unless --apply)")
-    common(p)
+    common(p, True)
     p.add_argument("--apply", action="store_true")
     p.set_defaults(func=cmd_task_labels)
     for name, fn, text in (("cancel", cmd_task_cancel, "cancel a task and close its issue as not planned (a dry run unless --apply)"),
-                           ("close", cmd_task_close, "close the issue of a merged task as completed (a dry run unless --apply)")):
+                           ("close", cmd_task_close, "close the issue of a merged task or an answered question as completed; with the "
+                            "database store a question moves to cancelled and a merged task stays (a dry run unless --apply)")):
         p = t.add_parser(name, help=text)
-        common(p)
+        common(p, True)
         p.add_argument("id")
         p.add_argument("--apply", action="store_true")
         p.set_defaults(func=fn)

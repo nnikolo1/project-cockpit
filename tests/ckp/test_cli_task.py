@@ -118,16 +118,15 @@ def test_release_with_levels(capsys):
     assert code == 0 and out["data"]["after"] == ["model-level:strong", "released"]
 
 
-def test_set_goes_through_the_store_when_it_is_live(capsys, monkeypatch):
+def test_set_calls_the_core_function_of_the_github_store(capsys, monkeypatch):
     seen = []
 
     def fake(proj, tid, model_level=None, effort_level=None, apply=False, **kw):
         seen.append((tid, model_level, effort_level, apply, kw.get("store")))
         return dict(ok=True, data=None, error=None)
-    monkeypatch.setattr(cli, "TASK_STORE", "the store")
     monkeypatch.setattr(core_tasks, "set_levels", fake)
     code, _ = run_cli(["task", "set", "PC-5", *LBASE, "--model-level", "cheap", "--apply"], Run(), capsys)
-    assert code == 0 and seen == [("PC-5", "cheap", None, True, "the store")]
+    assert code == 0 and seen == [("PC-5", "cheap", None, True, None)]   # the database store: tests/ckp/test_cli_task_store.py
 
 
 def test_labels_dry_run_and_apply(capsys):
