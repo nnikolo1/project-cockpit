@@ -16,7 +16,8 @@ _REF = re.compile(r"^F-\d+$")
 
 
 def setting(project, *, config=None):
-    """The project's `task_store` setting; `github` when the project has no usable name or the setting cannot be read."""
+    """The project's `task_store` setting, held under its registered name (the service resolves a short, PC-211); `github` when the
+    project has no usable name or the setting cannot be read."""
     from ckp.settings import service
     name = project.get("name") or project.get("short")
     r = service.get("task_store", "project", name, config=config)

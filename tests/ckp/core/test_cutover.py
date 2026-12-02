@@ -31,32 +31,48 @@ RECORDS = [rec(1, "embryo"), rec(2, "released", parent=1), rec(3, "released", bl
 
 
 class Fake:
-    """The cut-over's adapter over memory and a temporary folder."""
+    """The cut-over's adapter over memory and a temporary folder. The settings are keyed as the adapter is called: by the name."""
 
     def __init__(self, tmp, records=None):
         self.tmp = pathlib.Path(tmp)
         self.reads = [copy.deepcopy(records or RECORDS)]   # each legacy read takes the next list; the last one stays
-        self.stores, self.enabled, self.running, self.log = {}, True, [], []
+        self.last = self.reads[0]
+        self.closed = [9]                                  # a closed legacy issue the import leaves out; its number still counts
+        self.stores, self.firsts, self.enabled, self.running, self.log = {}, {}, True, [], []
         self.t, self.probs, self.backup, self.release = NOW, [], ("2026-12-02T03:30:00Z", True), "v2026.12.02-3"
-        self.fire_ok, self.probe_hook, self.set_fail = True, None, False
+        self.fire_ok, self.probe_hook, self.set_fail, self.fired = True, None, False, []
 
     def projects(self, names=None):
         return [dict(PROJECT)]
 
     def legacy(self, project):
-        return copy.deepcopy(self.reads.pop(0) if len(self.reads) > 1 else self.reads[0])
+        self.last = self.reads.pop(0) if len(self.reads) > 1 else self.reads[0]
+        return copy.deepcopy(self.last)
+
+    def highest(self, project):
+        return max([r["number"] for r in self.last] + self.closed)
 
     def logs(self):
         return [("plog", "")], [("usage", "")], [("quota", "")]
 
-    def get_store(self, pid):
-        return self.stores.get(pid, "github")
+    def get_store(self, name):
+        return self.stores.get(name, "github")
 
-    def set_store(self, pid, value):
+    def set_store(self, name, value):
         if self.set_fail:
             return {"ok": False, "error": "refused", "data": None}
-        self.stores[pid] = value
+        self.stores[name] = value
         return {"ok": True, "error": None, "data": {}}
+
+    def get_first(self, name):
+        return self.firsts.get(name, 1)
+
+    def set_first(self, name, value):
+        self.firsts[name] = value
+        return {"ok": True, "error": None, "data": {}}
+
+    def dispatcher_settings(self):
+        return self.tmp / "queue" / "dispatcher-settings.json"
 
     def freeze(self):
         before, self.enabled = self.enabled, False
@@ -89,7 +105,8 @@ class Fake:
         ids = [t["task_id"] for t in W.list_tasks(conn, pid, "released")["data"]]
         return {"task source": ids, "task list": ids}
 
-    def fire(self, db, pid):
+    def fire(self, db, project):
+        self.fired.append(project["name"])
         return self.fire_ok, "fired" if self.fire_ok else "the firing read github"
 
     def record(self, r):
@@ -107,15 +124,31 @@ class Fake:
         box._db = pathlib.Path(folder) / "workflow.db"
         if pathlib.Path(db).exists():
             shutil.copy(db, box._db)
+        if self.dispatcher_settings().exists():
+            box.dispatcher_settings().parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(self.dispatcher_settings(), box.dispatcher_settings())
+        box.closed = self.closed
+        self.box = box
         return box
 
     def db(self):
         return self._db
 
 
+DISPATCHER = {"workers": 4, "projects": [{"short": "cp", "repo": "own/cockpit", "repo_dir": "/r/cp", "first": True},
+                                         {"short": "other", "repo": "own/other", "repo_dir": "/r/other"}]}   # keyed by the names
+
+
+def dispatcher(ad):
+    return json.loads(ad.dispatcher_settings().read_text())
+
+
 @pytest.fixture
 def ad(tmp_path):
-    return Fake(tmp_path)
+    a = Fake(tmp_path)
+    a.dispatcher_settings().parent.mkdir(parents=True)
+    a.dispatcher_settings().write_text(json.dumps(DISPATCHER))
+    return a
 
 
 @pytest.fixture
@@ -140,8 +173,9 @@ def tasks(db):
 
 
 def assert_untouched(ad, db, existed=False):
-    assert ad.enabled is True and ad.stores == {}
+    assert ad.enabled is True and ad.stores == {} and ad.firsts == {} and dispatcher(ad) == DISPATCHER
     assert not (ad.folder() / C.FREEZE).exists() and not (ad.notice_dir(PROJECT) / C.NOTICE).exists()
+    assert not (ad.folder() / C.KEYS).exists()
     assert db.exists() is existed
 
 
@@ -198,7 +232,7 @@ def test_the_dry_run_of_apply_is_the_go_no_go_only(ad, db):
     (lambda ad, db, f: setattr(ad, "backup", ("2026-12-01T20:00:00Z", True)), "backup"),
     (lambda ad, db, f: setattr(ad, "backup", ("2026-12-02T23:00:00Z", False)), "backup"),
     (lambda ad, db, f: setattr(ad, "release", "v2026.12.02-2"), "consumers"),
-    (lambda ad, db, f: ad.stores.update(PC="database"), "not switched"),
+    (lambda ad, db, f: ad.stores.update(cp="database"), "not switched"),
 ])
 def test_go_no_go_refuses_and_changes_nothing(ad, db, spoil, words):
     f = planned(ad, db)
@@ -276,17 +310,19 @@ def test_the_cut_over_switches_every_project_and_reports(ad, db):
     f = planned(ad, db)
     r = C.apply(ad, f, apply=True)
     assert r["ok"], r["error"]
-    assert ad.stores == {"PC": "database"} and ad.enabled is True
+    assert ad.stores == {"cp": "database"} and ad.enabled is True   # under the registered name, not the short (PC-211)
     assert not (ad.folder() / C.FREEZE).exists() and not (ad.notice_dir(PROJECT) / C.NOTICE).exists()
     assert tasks(db) == {"PC-1": "embryo", "PC-2": "released", "PC-3": "released", "PC-4": "merged", "PC-5": "wip"}
     steps = [s["step"] for s in r["data"]["steps"]]
-    assert steps == ["go/no-go", "freeze", "drain", "backup", "import", "verify", "second pass", "switch", "check", "unfreeze"]
+    assert steps == ["go/no-go", "freeze", "drain", "backup", "import", "verify", "second pass", "numbering", "switch", "keys", "check",
+                     "unfreeze"]
     assert list((ad.folder() / "backup").glob("PC-legacy-*.json"))
     text = pathlib.Path(r["data"]["report"]).read_text()
     assert "| PC | 1 | 2 | 1 |" in text and "ckp cutover rollback --apply" in text
+    assert "- numbering: ok first = cp 10" in text and "- keys: ok cp -> PC in " in text
     last = ad.log[-1]
-    assert last["action"] == "cutover.apply" and last["before"] == {"task_store": {"PC": "github"}}
-    assert last["after"] == {"task_store": {"PC": "database"}}
+    assert last["action"] == "cutover.apply" and last["before"] == {"task_store": {"cp": "github"}}
+    assert last["after"] == {"task_store": {"cp": "database"}}
     again = C.apply(ad, f, apply=True)   # idempotent: a second run refuses, nothing is imported twice
     assert not again["ok"] and "not switched" in again["error"] and len(tasks(db)) == 5
 
@@ -328,8 +364,9 @@ def test_a_failure_after_the_switch_rolls_back(ad, db):
     ad.fire_ok = False
     r = C.apply(ad, f, apply=True)
     assert not r["ok"] and "does not read the database" in r["error"]
-    assert ad.stores == {"PC": "github"} and ad.enabled is True and db.exists()
-    assert r["data"]["steps"][-1]["step"] == "rolled back"
+    assert ad.stores == {"cp": "github"} and ad.enabled is True and db.exists()
+    assert r["data"]["steps"][-1]["step"] == "rolled back" and "keys back to the names for cp" in r["data"]["steps"][-1]["detail"]
+    assert dispatcher(ad) == DISPATCHER and not (ad.folder() / C.KEYS).exists()
 
 
 def test_a_refused_switch_rolls_back(ad, db):
@@ -344,13 +381,17 @@ def test_the_rollback(ad, db):
     assert C.apply(ad, f, apply=True)["ok"]
     C.freeze(ad, C.read_plan(f)[0], NOW)
     r = C.rollback(ad)
-    assert r["ok"] and r["data"]["would"] == ["PC"] and ad.stores == {"PC": "database"} and ad.enabled is False
+    assert r["ok"] and r["data"]["would"] == ["cp"] and ad.stores == {"cp": "database"} and ad.enabled is False
+    assert r["data"]["keys"] == {"cp": "PC"} and dispatcher(ad)["projects"][0]["short"] == "PC"   # the dry run changes nothing
     r = C.rollback(ad, apply=True)
-    assert r["ok"] and r["data"]["set_back"] == ["PC"] and r["data"]["lifted"] is True
-    assert ad.stores == {"PC": "github"} and ad.enabled is True and db.exists()
+    assert r["ok"] and r["data"]["set_back"] == ["cp"] and r["data"]["lifted"] is True and r["data"]["keys_restored"] == ["cp"]
+    assert ad.stores == {"cp": "github"} and ad.enabled is True and db.exists()
     assert not (ad.notice_dir(PROJECT) / C.NOTICE).exists()
-    assert ad.log[-1]["before"]["task_store"] == {"PC": "database"} and ad.log[-1]["after"]["task_store"] == {"PC": "github"}
-    assert C.rollback(ad, apply=True)["data"]["set_back"] == []
+    assert ad.log[-1]["before"]["task_store"] == {"cp": "database"} and ad.log[-1]["after"]["task_store"] == {"cp": "github"}
+    assert ad.log[-1]["before"]["keys"] == {"cp": "PC"} and ad.log[-1]["after"]["keys"] == {}
+    assert dispatcher(ad) == DISPATCHER
+    again = C.rollback(ad, apply=True)["data"]
+    assert again["set_back"] == [] and again["keys_restored"] == []
 
 
 # --- the rehearsal
@@ -369,6 +410,69 @@ def test_the_rehearsal_leaves_live_state_untouched(ad, db, tmp_path):
     assert len(tasks(box / "workflow.db")) == 5 and box in pathlib.Path(r["data"]["report"]).parents
     assert "freeze" not in [s["step"] for s in r["data"]["steps"]]
     assert ad.log[-1]["action"] == "cutover.rehearse"
+    # PC-211: the four seams, each exercised on the copies: the setting under the name, `first`, the Dispatcher's keys, the check
+    assert ad.box.stores == {"cp": "database"} and ad.box.firsts == {"cp": 10} and ad.box.fired == ["cp"]
+    assert [e["short"] for e in dispatcher(ad.box)["projects"]] == ["PC", "other"]
+    assert list((ad.box.folder() / "backup").glob("dispatcher-settings-*.json")) and (ad.box.folder() / C.KEYS).exists()
+
+
+# --- PC-211: the numbering and the Dispatcher's keys
+
+def test_first_is_the_highest_legacy_number_open_or_closed_plus_one(ad, db):
+    f = planned(ad, db)
+    ad.closed = [253]                       # a closed legacy issue, not imported, keeps its number
+    r = C.apply(ad, f, apply=True)
+    assert r["ok"], r["error"]
+    assert ad.firsts == {"cp": 254} and {"step": "numbering", "ok": True, "detail": "first = cp 254"} in r["data"]["steps"]
+    assert C.numbering(ad, [PROJECT]) == "first = cp 254" and ad.firsts == {"cp": 254}   # the same value again: no change
+    ad.closed = []
+    assert C.numbering(ad, [PROJECT]) == "first = cp 6"   # the open ones count too (PC-5 is the highest)
+
+
+def test_a_failed_numbering_rolls_back(ad, db):
+    f = planned(ad, db)
+    ad.set_first = lambda name, value: {"ok": False, "error": "refused", "data": None}
+    r = C.apply(ad, f, apply=True)
+    assert not r["ok"] and "first not set: refused" in r["error"]
+    assert ad.stores == {} and dispatcher(ad) == DISPATCHER and ad.enabled is True and db.exists()
+
+
+def test_the_keys_are_mapped_with_a_backup_and_only_for_the_plan(ad, tmp_path):
+    other = {"name": "jc", "short": "JC", "repo": "own/jc"}     # in the plan, but the Dispatcher does not serve it
+    detail = C.map_keys(ad, [PROJECT, other], NOW)
+    assert "cp -> PC" in detail and "not served by the Dispatcher: jc" in detail
+    got = dispatcher(ad)
+    assert got["workers"] == 4 and got["projects"] == [dict(DISPATCHER["projects"][0], short="PC"), DISPATCHER["projects"][1]]
+    backup = json.loads((ad.folder() / C.KEYS).read_text())
+    assert json.loads(pathlib.Path(backup["backup"]).read_text()) == DISPATCHER and backup["map"] == {"cp": "PC"}
+    assert "no project of the plan is listed under its name" in C.map_keys(ad, [PROJECT], NOW)   # once mapped: nothing to do
+    data = dispatcher(ad)
+    data["enabled"] = False                                    # what changed in the file since stays: only the keys go back
+    ad.dispatcher_settings().write_text(json.dumps(data))
+    assert C.restore_keys(ad, ["jc"]) == [] and dispatcher(ad)["projects"][0]["short"] == "PC"
+    assert C.restore_keys(ad) == ["cp"] and dispatcher(ad) == dict(DISPATCHER, enabled=False)
+    assert not (ad.folder() / C.KEYS).exists() and C.restore_keys(ad) == []
+
+
+def test_a_failed_run_puts_back_only_its_own_projects_keys(ad, db):
+    earlier = {"name": "jc", "short": "JC", "repo": "own/jc"}   # cut over on an earlier night
+    ad.dispatcher_settings().write_text(json.dumps({"projects": [*DISPATCHER["projects"], {"short": "jc", "repo": "own/jc",
+                                                                                           "repo_dir": "/r/jc"}]}))
+    C.map_keys(ad, [earlier], NOW)
+    f = planned(ad, db)
+    ad.fire_ok = False
+    assert not C.apply(ad, f, apply=True)["ok"]
+    assert [e["short"] for e in dispatcher(ad)["projects"]] == ["cp", "other", "JC"]
+    assert json.loads((ad.folder() / C.KEYS).read_text())["map"] == {"jc": "JC"}
+
+
+def test_the_keys_refuse_to_list_a_project_twice(ad):
+    ad.dispatcher_settings().write_text(json.dumps({"projects": [*DISPATCHER["projects"], {"short": "PC", "repo": "own/cockpit",
+                                                                                           "repo_dir": "/r/cp"}]}))
+    with pytest.raises(C.Abort, match="would list a project twice"):
+        C.map_keys(ad, [PROJECT], NOW)
+    ad.dispatcher_settings().unlink()
+    assert "lists no projects" in C.map_keys(ad, [PROJECT], NOW) and not (ad.folder() / C.KEYS).exists()
 
 
 # --- the schedule

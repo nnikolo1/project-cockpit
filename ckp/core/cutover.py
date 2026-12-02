@@ -8,17 +8,23 @@ Subcommands, each a dry run unless `apply`, each writing one line with its befor
 - `rehearse`: the whole run against a copy of the live data in a throwaway folder (`ad.sandbox`); no live state is touched.
 - `apply`: (a) go/no-go, (b) the freeze and the drain of the running Workers (a limit; on timeout abort), with a notice in each project's
   data folder, (c) the dated backup of each legacy export and of the database file, (d) the import and the usage ingest, (e) the
-  verification, (f) a second import pass for what changed on the hosting service since (idempotent), (g) the switch of `task_store` to
-  `database`, (h) the check of one Dispatcher firing from the database, then the freeze is lifted, (i) the report. A failure before (g)
-  lifts the freeze and removes the new database (or puts the old file back); a failure from (g) on is the rollback.
-- `rollback`: `task_store` back to `github` for every project, the freeze lifted, the database kept for inspection.
+  verification, (f) a second import pass for what changed on the hosting service since (idempotent), (g) the numbering (the project
+  setting `first`: the highest legacy issue number, open or closed, plus one), the switch of `task_store` to `database` and the
+  Dispatcher's project keys (its names mapped to the registered shorts, the database's ids; the file backed up first), (h) the check of
+  one Dispatcher firing from the database, then the freeze is lifted, (i) the report. A failure before (g) lifts the freeze and removes
+  the new database (or puts the old file back); a failure from (g) on is the rollback.
+- `rollback`: `task_store` back to `github` for every project, the Dispatcher's keys back to the names, the freeze lifted, the database
+  kept for inspection.
 - `schedule` (ckp/settings/jobs.py): a one-shot launchd job running `apply --scheduled` at a given time.
 
+A project's settings are written and read under its registered name (PC-211), `name` in the plan; its `short` is its id in the database.
+
 Deterministic, no model. Every effect goes through the injected adapter `ad` (ckp/adapters/cutover.py; the tests use a fake):
-`projects(names)`, `legacy(project)`, `logs()`, `get_store(pid)`, `set_store(pid, value)`, `freeze()`, `unfreeze(before)`,
-`running_workers()`, `notice_dir(project)`, `folder()`, `problems()`, `backup_run()`, `live_release(project)`, `probe(conn, pid)`,
-`fire(db, pid)`, `record(rec)`, `now()`, `sleep(s)`, `sandbox(folder, db)` (an adapter over copies, with `db()`, the copy's
-database file). Results are `{ok, error, data}`.
+`projects(names)`, `legacy(project)` (the open issues), `highest(project)` (the highest issue number, open or closed), `logs()`,
+`get_store(name)`, `set_store(name, value)`, `get_first(name)`, `set_first(name, value)`, `dispatcher_settings()` (the Dispatcher's
+settings file), `freeze()`, `unfreeze(before)`, `running_workers()`, `notice_dir(project)`, `folder()`, `problems()`, `backup_run()`,
+`live_release(project)`, `probe(conn, pid)`, `fire(db, project)`, `record(rec)`, `now()`, `sleep(s)`, `sandbox(folder, db)` (an adapter
+over copies, with `db()`, the copy's database file). Results are `{ok, error, data}`.
 """
 import datetime as dt
 import hashlib
@@ -42,6 +48,7 @@ POLL_S = 30
 SCHEDULED_WINDOW_H = 6         # a scheduled run starts only within this many hours after its time (the job is one-shot)
 NOTICE = "cutover-freeze.md"   # the freeze notice in each project's data folder, for the projects' own sessions
 FREEZE = "freeze.json"         # the freeze's own record in the cut-over folder: what to put back when it is lifted
+KEYS = "dispatcher-keys.json"  # the record of the Dispatcher's mapped keys in the cut-over folder: what the rollback puts back
 
 
 def _result(ok, data=None, error=None):
@@ -218,7 +225,7 @@ def gonogo(ad, body, approved, now, planning=False):
     out.append(_check("consumers", rel.get("tag") and live and _tag_key(live) >= _tag_key(rel["tag"]),
                       f"the consumers of task_store must be deployed: the plan names release {rel.get('tag')!r} of "
                       f"{rel.get('project')!r}, the live release is {live!r}"))
-    stores = {p["short"]: ad.get_store(p["short"]) for p in body["projects"]}
+    stores = {p["name"]: ad.get_store(p["name"]) for p in body["projects"]}
     out.append(_check("not switched", all(v == GITHUB for v in stores.values()),
                       "task_store is database already for " + ", ".join(k for k, v in stores.items() if v != GITHUB)))
     return out
@@ -354,6 +361,79 @@ def lift(ad):
     return rec
 
 
+# --- the numbering and the Dispatcher's keys (g)
+
+def numbering(ad, projects):
+    """The setting `first` of each project: its highest legacy issue number, open or closed, plus one; the closed legacy tasks are not
+    imported but keep their numbers, so no new task takes one of them. -> the step's detail."""
+    out = []
+    for p in projects:
+        want = ad.highest(p) + 1
+        if ad.get_first(p["name"]) != want:
+            r = ad.set_first(p["name"], want)
+            if not r["ok"]:
+                raise Abort(f"{p['name']}: first not set: {r['error']}")
+        out.append(f"{p['name']} {want}")
+    return "first = " + ", ".join(out)
+
+
+def _keys_file(ad):
+    return pathlib.Path(ad.folder()) / KEYS
+
+
+def map_keys(ad, projects, now):
+    """The Dispatcher's project keys (`projects[].short` of its settings file): a project of the plan listed under its registered name is
+    listed under its short, the database's id, from now on. The file is backed up into the cut-over folder first and the mapping recorded
+    for `restore_keys`; the file's other keys (the freeze switch among them) stay as they are. -> the step's detail."""
+    f = pathlib.Path(ad.dispatcher_settings())
+    data = io.read_json(f, None)
+    listed = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(listed, list):
+        return f"{f} lists no projects: no key to map"
+    to = {p["name"]: p["short"] for p in projects if p["name"] != p["short"]}
+    done = {e["short"]: to[e["short"]] for e in listed if isinstance(e, dict) and e.get("short") in to}
+    new = [dict(e, short=to[e["short"]]) if isinstance(e, dict) and e.get("short") in to else e for e in listed]
+    keys = [e.get("short") for e in new if isinstance(e, dict)]
+    if len(keys) != len(set(keys)):
+        raise Abort(f"{f}: the keys {done} would list a project twice")
+    unlisted = [p["name"] for p in projects if p["short"] not in keys]
+    tail = f"; not served by the Dispatcher: {', '.join(unlisted)}" if unlisted else ""
+    if not done:
+        return f"{f}: no project of the plan is listed under its name{tail}"
+    backup = pathlib.Path(ad.folder()) / "backup" / f"dispatcher-settings-{now.strftime('%Y%m%dT%H%M%SZ')}.json"
+    io.atomic_write_text(backup, io.read_text(f))
+    rec = io.read_json(_keys_file(ad), None)
+    earlier = rec["map"] if isinstance(rec, dict) and isinstance(rec.get("map"), dict) else {}
+    io.atomic_write_json(_keys_file(ad), {"file": str(f), "backup": str(backup), "at": _iso(now), "map": {**earlier, **done}}, indent=1)
+    io.atomic_write_json(f, {**data, "projects": new}, indent=1)
+    log.info("the Dispatcher's keys in %s mapped: %s (backup %s)", f, done, backup)
+    return f"{', '.join(f'{a} -> {b}' for a, b in done.items())} in {f}, backup {backup}{tail}"
+
+
+def restore_keys(ad, names=None):
+    """The way back of `map_keys`: the keys of the mapped projects (every one, or those in `names`) in the Dispatcher's settings file back
+    to their names; the file's other keys stay as they are now. The record goes when nothing mapped is left. -> the names put back."""
+    kf = _keys_file(ad)
+    rec = io.read_json(kf, None)
+    if not isinstance(rec, dict) or not isinstance(rec.get("map"), dict):
+        return []
+    back = {name: short for name, short in rec["map"].items() if names is None or name in names}
+    f = pathlib.Path(rec["file"])
+    data = io.read_json(f, None)
+    if back and isinstance(data, dict) and isinstance(data.get("projects"), list):
+        name_of = {short: name for name, short in back.items()}
+        data["projects"] = [dict(e, short=name_of[e["short"]]) if isinstance(e, dict) and e.get("short") in name_of else e
+                            for e in data["projects"]]
+        io.atomic_write_json(f, data, indent=1)
+        log.info("the Dispatcher's keys in %s put back: %s", f, ", ".join(back))
+    left = {n: s for n, s in rec["map"].items() if n not in back}
+    if left:
+        io.atomic_write_json(kf, dict(rec, map=left), indent=1)
+    else:
+        kf.unlink(missing_ok=True)
+    return sorted(back)
+
+
 def drain(ad, minutes):
     """Wait until no Worker runs; Abort after `minutes`."""
     end = ad.now() + dt.timedelta(minutes=minutes)
@@ -408,22 +488,26 @@ def run(ad, body, now, data, step, live=True, drain_minutes=DRAIN_MINUTES):
         step("aborted", False, f"{e}; the freeze is lifted, the new database removed; the legacy store was never changed")
         raise Abort(str(e)) from e
     try:
+        step("numbering", True, numbering(ad, body["projects"]))
         for p in body["projects"]:
-            r = ad.set_store(p["short"], DATABASE)
+            r = ad.set_store(p["name"], DATABASE)
             if not r["ok"]:
-                raise Abort(f"{p['short']}: task_store not set: {r['error']}")
-            switched.append(p["short"])
+                raise Abort(f"{p['name']}: task_store not set: {r['error']}")
+            switched.append(p["name"])
         step("switch", True, f"task_store = database for {', '.join(switched)}")
+        step("keys", True, map_keys(ad, body["projects"], now))
         for p in body["projects"]:
-            ok, detail = ad.fire(str(db), p["short"])
+            ok, detail = ad.fire(str(db), p)
             if not ok:
-                raise Abort(f"{p['short']}: the Dispatcher's firing does not read the database: {detail}")
-        step("check", True, "a Dispatcher firing reads its tasks from the database")
+                raise Abort(f"{p['name']}: the Dispatcher's firing does not read the database: {detail}")
+        step("check", True, "the commands and a Dispatcher firing read the tasks from the database, each under its own key")
     except (Abort, sqlite3.Error, OSError) as e:
         back = rollback_stores(ad, body["projects"])
+        keys = restore_keys(ad, [p["name"] for p in body["projects"]])   # an earlier cut-over's projects keep their keys
         if live:
             lift(ad)
-        step("rolled back", False, f"{e}; task_store back to github for {', '.join(back) or 'none'}")
+        step("rolled back", False, f"{e}; task_store back to github for {', '.join(back) or 'none'}; the Dispatcher's keys back to "
+                                   f"the names for {', '.join(keys) or 'none'}")
         raise Abort(str(e)) from e
     if live:
         lift(ad)
@@ -444,12 +528,12 @@ def _undo(ad, db, existed, saved, live):
 def rollback_stores(ad, projects):
     back = []
     for p in projects:
-        if ad.get_store(p["short"]) != GITHUB:
-            r = ad.set_store(p["short"], GITHUB)
+        if ad.get_store(p["name"]) != GITHUB:
+            r = ad.set_store(p["name"], GITHUB)
             if r["ok"]:
-                back.append(p["short"])
+                back.append(p["name"])
             else:
-                log.error("%s: task_store not set back: %s", p["short"], r["error"])
+                log.error("%s: task_store not set back: %s", p["name"], r["error"])
     return back
 
 
@@ -463,8 +547,10 @@ def report(ad, body, data, live):
               f"Second pass: `{json.dumps(data.get('second_pass'), sort_keys=True)}`", "", "## Steps", ""]
     lines += [f"- {s['step']}: {'ok' if s['ok'] else 'FAILED'} {s['detail']}".rstrip() for s in data["steps"]]
     lines += ["", "## The way back", "",
-              "`ckp cutover rollback --apply` sets `task_store` back to `github` for every project and lifts any freeze; the database file"
-              " is kept for inspection. The legacy store was never written to.", ""]
+              "`ckp cutover rollback --apply` sets `task_store` back to `github` for every project, puts the Dispatcher's project keys"
+              " back to the names (the backup of its settings file is in the cut-over folder) and lifts any freeze; the database file is"
+              " kept for inspection, and so is the setting `first`, which only the database store reads. The legacy store was never"
+              " written to.", ""]
     f = pathlib.Path(ad.folder()) / f"{'report' if live else 'rehearsal'}-{_iso(ad.now()).replace(':', '')}.md"
     io.atomic_write_text(f, "\n".join(lines))
     return str(f)
@@ -487,7 +573,7 @@ def apply(ad, plan_path, apply=False, scheduled=False, at=None, drain_minutes=DR
     try:
         body, d = read_plan(plan_path)
         data["digest"] = d
-        stores = {p["short"]: ad.get_store(p["short"]) for p in body["projects"]}
+        stores = {p["name"]: ad.get_store(p["name"]) for p in body["projects"]}
         if scheduled:
             t = W._time(at) if at else None
             if t is None or not (t <= now < t + dt.timedelta(hours=SCHEDULED_WINDOW_H)):
@@ -540,21 +626,31 @@ def rehearse(ad, plan_path, folder, apply=False):
     return _result(ok, dict(data, applied=True), error)
 
 
+def _mapped(ad, names):
+    rec = io.read_json(_keys_file(ad), None)
+    keys = rec.get("map") if isinstance(rec, dict) and isinstance(rec.get("map"), dict) else {}
+    return {n: s for n, s in keys.items() if names is None or n in names}
+
+
 def rollback(ad, names=None, apply=False):
     projects = ad.projects(names)
-    before = {p["short"]: ad.get_store(p["short"]) for p in projects}
+    named = [p["name"] for p in projects] if names else None
+    before = {p["name"]: ad.get_store(p["name"]) for p in projects}
     frozen = io.read_json(_freeze_file(ad)) is not None
+    keys = _mapped(ad, named)
     if not apply:
-        _record(ad, "rollback", False, {"task_store": before, "frozen": frozen}, {"task_store": before, "frozen": frozen}, "ok")
-        return _result(True, {"applied": False, "task_store": before, "frozen": frozen,
+        _record(ad, "rollback", False, {"task_store": before, "frozen": frozen, "keys": keys},
+                {"task_store": before, "frozen": frozen, "keys": keys}, "ok")
+        return _result(True, {"applied": False, "task_store": before, "frozen": frozen, "keys": keys,
                               "would": [p for p, v in before.items() if v != GITHUB]})
     back = rollback_stores(ad, projects)
+    restored = restore_keys(ad, named)
     lifted = lift(ad) is not None
-    after = {p["short"]: ad.get_store(p["short"]) for p in projects}
+    after = {p["name"]: ad.get_store(p["name"]) for p in projects}
     ok = all(v == GITHUB for v in after.values())
-    _record(ad, "rollback", True, {"task_store": before, "frozen": frozen}, {"task_store": after, "frozen": False},
-            "ok" if ok else "failed")
-    return _result(ok, {"applied": True, "set_back": back, "lifted": lifted, "task_store": after},
+    _record(ad, "rollback", True, {"task_store": before, "frozen": frozen, "keys": keys},
+            {"task_store": after, "frozen": False, "keys": _mapped(ad, named)}, "ok" if ok else "failed")
+    return _result(ok, {"applied": True, "set_back": back, "keys_restored": restored, "lifted": lifted, "task_store": after},
                    None if ok else "task_store could not be set back for " + ", ".join(p for p, v in after.items() if v != GITHUB))
 
 
