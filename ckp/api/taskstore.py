@@ -214,5 +214,5 @@ def act(p, pid, form, S):
             if not r["ok"]:
                 raise ValueError(r["error"])
             got = _check(W.get_task(conn, tid))
-            return f"{t['key']} levels: model {got['model_level'] or 'default'}, effort {got['effort_level'] or 'default'}"
+            return f"{t['key']} levels: model {got['model'] or 'default'}, effort {got['effort_level'] or 'default'}"
     raise ValueError(f"{a} is not offered for a project whose tasks are in the database")

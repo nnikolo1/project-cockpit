@@ -32,38 +32,47 @@ def is_protected(name):
     return name in PROTECTED or bool(DUE.match(name))
 
 
-# The levels a task requests for its Worker (PC-193; owner, 2026-12-02): the labels `model-level:<L>` and `effort-level:<E>`, one of each at most.
-LEVELS = {"model": ("cheap", "standard", "strong"), "effort": ("low", "medium", "high", "xhigh", "max")}
-LEVEL_LABELS = tuple(f"{k}-level:{v}" for k, vs in LEVELS.items() for v in vs)   # the eight labels the owner proposed
-LEVEL_STAGES = ("embryo", "released")   # a task's levels change only before it is WIP
-CLEAR = ("", "none")   # a level given as one of these is cleared
+# The model and the effort a task requests for its Worker (docs/erm-baseline.md; PC-205 replaces the levels of PC-193): the model is the
+# vendor's name with its version, the effort one of the lookup `effort_level` (Claude's API). On GitHub the labels `model:<name>` and
+# `effort:<level>`, one of each at most; in the database the task's fields `model` and `effort_level`.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")   # the rows of the lookup effort_level (ckp/store/migrations/0001_schema.sql)
+REQUEST = ("model", "effort")
+LEVEL_STAGES = ("embryo", "released")   # a task's request changes only before it is WIP
+CLEAR = ("", "none")   # a value given as one of these clears it
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-\[\]]*")   # a vendor's model name with its version, e.g. claude-opus-5-5
 
 
 def is_level_label(name):
-    return any(name.startswith(f"{k}-level:") for k in LEVELS)
+    """A label that carries a request: `model:<name>` or `effort:<level>`."""
+    return any(name.startswith(f"{k}:") for k in REQUEST)
 
 
 def levels_of(labels):
-    """The task's own requested levels: {"model": value or None, "effort": value or None}."""
-    return {k: next((l.split(":", 1)[1] for l in labels if l.startswith(f"{k}-level:")), None) for k in LEVELS}
+    """The task's own request: {"model": value or None, "effort": value or None}."""
+    return {k: next((l.split(":", 1)[1] for l in labels if l.startswith(f"{k}:")), None) for k in REQUEST}
+
+
+def check_request(model=None, effort=None):
+    """ValueError for an effort not in the lookup or a model that is not a model name; None, '' and 'none' pass."""
+    if effort is not None and effort not in CLEAR and effort not in EFFORTS:
+        raise ValueError(f"unknown effort {effort!r}; one of {', '.join(EFFORTS)} (or none to clear)")
+    if model is not None and model not in CLEAR and not (isinstance(model, str) and MODEL_NAME.fullmatch(model)):
+        raise ValueError(f"not a model name: {model!r}; the vendor's name with its version, e.g. claude-opus-5-5 (or none to clear)")
 
 
 def level_change(key, stage, labels, model=None, effort=None):
-    """-> (labels to add, labels to remove) that give the task `key` in `stage` with `labels` the levels asked for: None leaves a level as it
-    is, '' or 'none' clears it; the previous label of a level is replaced, never kept next to the new one. ValueError for an unknown
-    value or a task that has started."""
-    want = {"model": model, "effort": effort}
-    for k, v in want.items():
-        if v is not None and v not in CLEAR and v not in LEVELS[k]:
-            raise ValueError(f"unknown {k} level {v!r}; one of {', '.join(LEVELS[k])} (or none to clear)")
+    """-> (labels to add, labels to remove) that give the task `key` in `stage` with `labels` the model and effort asked for: None leaves
+    one as it is, '' or 'none' clears it; the previous label is replaced, never kept next to the new one. ValueError for an unknown
+    effort, a bad model name or a task that has started."""
+    check_request(model, effort)
     if stage not in LEVEL_STAGES:
-        raise ValueError(f"{key} is {stage}; its levels can be set only while it is {' or '.join(LEVEL_STAGES)} (not yet WIP)")
+        raise ValueError(f"{key} is {stage}; its model and effort can be set only while it is {' or '.join(LEVEL_STAGES)} (not yet WIP)")
     add, remove = [], []
-    for k, v in want.items():
+    for k, v in (("model", model), ("effort", effort)):
         if v is None:
             continue
-        new = None if v in CLEAR else f"{k}-level:{v}"
-        remove += [l for l in labels if l.startswith(f"{k}-level:") and l != new]
+        new = None if v in CLEAR else f"{k}:{v}"
+        remove += [l for l in labels if l.startswith(f"{k}:") and l != new]
         add += [new] if new and new not in labels else []
     return add, remove
 
