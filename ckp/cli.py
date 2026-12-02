@@ -15,6 +15,7 @@
     ckp queue proxy restart --token-file F [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-174)
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
     ckp jobs apply quota|token-inputs [--apply] [--cockpit-dir D --python P --projects-file F --action-log F]   (PC-175)
+    ckp usage ingest --db F [--data-root DIR] [--plog F ...] [--usage F ...] [--quota F ...] [--apply]   (PC-183)
 
 `jobs apply` renders one job from the settings and, with `--apply`, installs and reloads it (ckp/settings/jobs.py); without, a dry run.
 `deploy` and `queue proxy restart` are dry runs unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
@@ -349,6 +350,42 @@ def _jobs_parser(sub):
     p.set_defaults(func=cmd_jobs_apply)
 
 
+def cmd_usage_ingest(a):
+    """PC-183: the runs and quota readings of the raw logs into the job and quota_reading tables (ckp/core/usage_ingest.py)."""
+    from ckp.core import usage_ingest
+    from ckp.store import taskdb
+    db = pathlib.Path(a.db).expanduser()
+    if not db.is_file():
+        return _out({"ok": False, "error": f"no database at {db}: the task import creates it", "data": None})
+    root = layout.queue(a.data_root or layout.QUEUE_ROOT)
+
+    def texts(given, default):
+        out = []
+        for p in given or [default]:
+            try:
+                out.append((str(p), pathlib.Path(p).expanduser().read_text(encoding="utf-8", errors="replace")))
+            except FileNotFoundError:
+                out.append((str(p), None))
+        return out
+    conn = taskdb.open_db(db)
+    try:
+        return _out(usage_ingest.ingest(conn, texts(a.plog, root["plog"]), texts(a.usage, root["usage"]), texts(a.quota, root["quota"]),
+                                        apply=a.apply))
+    finally:
+        conn.close()
+
+
+def _usage_parser(sub):
+    us = sub.add_parser("usage", help="the token usage records").add_subparsers(dest="sub", required=True)
+    p = us.add_parser("ingest", help="the Workers' runs and the quota readings from the raw logs into the database (a dry run unless --apply)")
+    p.add_argument("--db", required=True, help="the workflow-state database (it must exist)")
+    p.add_argument("--data-root", help="the queue's data root, where the default logs are (default: the Dispatcher's)")
+    for name, what in (("plog", "processing log"), ("usage", "proxy's usage file"), ("quota", "quota history")):
+        p.add_argument(f"--{name}", action="append", help=f"a {what} to read, repeatable for rotated files (default: the one in the data root)")
+    p.add_argument("--apply", action="store_true")
+    p.set_defaults(func=cmd_usage_ingest)
+
+
 # --- ckp task (PC-140 slice 2, part B) ---
 def _task_project(a):
     """The project record of the task commands: from the registry when it has `a.project`, else from --repo/--short."""
@@ -530,6 +567,7 @@ def build_parser():
     _settings_parser(sub)
     _queue_parser(sub)
     _jobs_parser(sub)
+    _usage_parser(sub)
     return p
 
 
