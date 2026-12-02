@@ -81,6 +81,10 @@ SETTINGS = (
     # --- a project: local facts only (its id, name and repository belong to the workflow database, ADR 0023) ---
     _s("repo_dir", "project", "path", "", "clone", "the local clone of the project's repository", scope="project", restart=True),
     _s("first", "project", "int", 1, "first task number", "the number of the first task the Cockpit counts", scope="project", minimum=1),
+    # --- PC-197/PC-199: where a project's tasks live (ADR 0023); read at each use, `github` while the database file does not exist ---
+    _s("task_store", "project", "str", "github", "task store",
+       "github: the project's tasks are its issues; database: they are in the workflow database (<home>/workflow.db), read and "
+       "changed through the gate; falls back to github while that file does not exist", scope="project", choices=("github", "database")),
     # --- the daily backup (the --drive and --backup-time of the backup job, ckp/queue/launchd.py) ---
     _s("drive_folder", "backup", "path", "", "Drive folder",
        "the folder the Drive desktop app syncs, where the daily backup is written; unset: no backup job", restart=True),

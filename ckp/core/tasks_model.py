@@ -197,6 +197,8 @@ def dispatchable(t, now):
     """The Dispatcher's release rule (spec 2b), the one copy: a derived task (logic.derive) that is open, unassigned, without a state label,
     not a question or decision, and released (stage, label, or its author label). Blockers are checked by is_blocked."""
     lab = set(t["labels"])
+    if t.get("store") == "database":   # PC-199: the gate holds the release (its release_aged is the Dispatcher's own move)
+        return t["stage"] == "released" and t["type"] not in ("question", "deployment") and not lab & set(NOT_DISPATCHABLE)
     if t["stage"] not in ("embryo", "released") or lab & set(STATES) or lab & set(NOT_DISPATCHABLE) or t["type"] == "decision":
         return False
     return t["stage"] == "released" or "released" in lab or _author_releases(lab, t["created"], now)
