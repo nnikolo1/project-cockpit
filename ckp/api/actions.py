@@ -5,7 +5,7 @@ import threading
 import time
 
 from ckp.core import environments as core_environments, health as core_health, tasks_model as core_tasks_model
-from ckp.api import cache as api_cache, context as api_context, fetch as api_fetch, gh as api_gh, health as api_health, queue as api_queue, settings as api_settings, state as api_state
+from ckp.api import cache as api_cache, context as api_context, fetch as api_fetch, gh as api_gh, health as api_health, queue as api_queue, settings as api_settings, state as api_state, taskstore as api_taskstore
 
 from ckp.api.result import from_status
 log = logging.getLogger("cockpit")
@@ -363,6 +363,8 @@ def applied_now(form, run, p=None):
         return None
     try:
         p = p or api_context.proj(form.get("project"))
+        if (pid := api_taskstore.store_of(p)) is not None:   # PC-199: the effect is read back from the database
+            return api_taskstore.applied(p, pid, form)
         issue = json.loads(run(["issue", "view", str(_int(form.get("n"))), "-R", p["repo"], "--json", "state,labels,title,body"]))
     except (RuntimeError, ValueError, api_context.UnknownProject) as ex:
         log.warning("cannot read back the task of an interrupted %s: %s", form.get("action"), str(ex)[:100])
@@ -457,6 +459,11 @@ def _do_act(form, run, state, ctx):
             return 503, dict(error=f"not done, and not queued: {why}")
         S = state or api_state.get_state(p=p)  # the cached state: an action does not bypass the hour (owner F-701)
         ctx["task"] = next((t["key"] for t in S["tasks"] if str(t["number"]) == str(form.get("n", "")).lstrip("#")), None)
+        pid = api_taskstore.store_of(p)
+        if pid is not None and form.get("action") not in api_taskstore.GITHUB_ACTIONS:   # PC-199: the task actions through the gate
+            msg = api_taskstore.act(p, pid, form, S)
+            log.info("action ok on %s (database): %s -> %s", p.get("name", ""), form.get("action"), msg)
+            return 200, dict(ok=True, msg=msg, issues=[], **({"state": api_state.get_state_served(p)} if state is None else {}))
         if form.get("action") == "levels":   # PC-193: the function of `ckp task set`; it makes its own gh calls
             msg, ops = levels_act(p, form, S, run)
             outs = [{} for _ in ops]
@@ -479,6 +486,9 @@ def _do_act(form, run, state, ctx):
         log.error("action %s failed: %s", form.get("action"), ex)
         return 502, dict(error=f"GitHub: {ex}")
     log.info("action ok on %s: %s -> %s", p.get("name", ""), form.get("action"), msg)
+    if pid is not None:   # PC-199: GitHub's part of a database project (the module deadlines) is read again on the next look
+        api_cache._expire(api_context.pk(p, "moddl"))
+        return 200, dict(ok=True, msg=msg, issues=[], **({"state": api_state.get_state_served(p)} if state is None else {}))
     try:
         nums = after_action(p, ops, outs) if ops else []
     except Exception:  # the action itself succeeded: its answer must not fail; the next look reloads the state

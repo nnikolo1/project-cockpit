@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from ckp.core import commits as core_commits, modules as core_modules, queue_view as core_queue_view, rules as core_rules, tasks_model as core_tasks_model
-from ckp.api import cache as api_cache, code as api_code, context as api_context, fetch as api_fetch, gh as api_gh
+from ckp.api import cache as api_cache, code as api_code, context as api_context, fetch as api_fetch, gh as api_gh, taskstore as api_taskstore
 
 from ckp.api.result import fail, ok
 log = logging.getLogger("cockpit")
@@ -23,6 +23,8 @@ def gh_user():
 
 
 def build_state(p):
+    if (pid := api_taskstore.store_of(p)) is not None:   # PC-199: the project's tasks are in the database
+        return api_taskstore.build_state(p, pid)
     t0 = time.time()
     with ThreadPoolExecutor(4) as ex:
         fi, fp, fd = ex.submit(api_fetch.fetch_issues, p), ex.submit(api_fetch.fetch_project, p), ex.submit(api_fetch.fetch_module_deadlines, p)
@@ -71,6 +73,8 @@ def build_questions(fresh=False, now=None):
 def get_state(fresh=False, p=None):
     """The task state. Only fresh=True (the owner's Refresh click on a pane) bypasses the hour; timers, page loads, restarts and actions never do."""
     p = p or api_context.proj()
+    if (pid := api_taskstore.store_of(p)) is not None:   # PC-199: a local read on every look, no hourly cache
+        return api_taskstore.build_state(p, pid)
     k = api_context.pk(p, "state")
     if fresh:
         api_cache._expire(k)
@@ -84,6 +88,8 @@ def get_task(p, n, run=api_gh.run_gh):
     its own got no answer, so that it can say what happened (PC-136)."""
     if not str(n).isdigit():
         raise ValueError(f"bad task number: {n!r}")
+    if (pid := api_taskstore.store_of(p)) is not None:   # PC-199: the gate's task, its history and jobs; its branch's data from GitHub
+        return api_taskstore.get_task(p, pid, n, run)
     return core_tasks_model.task_lookup(json.loads(run(["api", f"repos/{p['repo']}/issues/{n}"])))
 
 
@@ -165,6 +171,8 @@ def steer_block(p, now=None):
     now = time.time() if now is None else now
     if api_context.OFFLINE:
         return "offline copy from a backup"
+    if api_taskstore.store_of(p) is not None:   # PC-199: the task actions go to the database, whatever GitHub's state
+        return None
     if now < api_gh._gh_pause["until"]:
         return core_queue_view.offline_reason("rate_limit", api_gh._gh_pause["until"], api_context._clock)
     n = stale_note(p, now)
