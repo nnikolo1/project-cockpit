@@ -21,9 +21,15 @@ OPEN = ("embryo", "released", "wip")          # the open states whose blockers c
 MOVES = ("wip", "unmerged", "failed")         # the Dispatcher's own moves; released -> wip, wip -> unmerged, wip -> failed in the gate
 
 
+def rank_key(t):
+    """The order of the database's tasks (ERM baseline: no class): priority, deadline, what it unblocks, then the task number. It is
+    core.rank_key without its last term, must before nice, which a database task never sets (Task.must stays False)."""
+    return (t.priority, t.due or "9999-99-99", -t.unblocks, t.number)
+
+
 def rank(tasks):
-    """The Dispatcher's order (core.rank_key: priority, deadline, what it unblocks, must before nice), then the task number."""
-    return sorted(tasks, key=lambda t: (T._rank_key(t), t.number))
+    """The Dispatcher's order over the database's tasks (rank_key)."""
+    return sorted(tasks, key=rank_key)
 
 
 class DatabaseTasks(T.Branches):
@@ -57,7 +63,7 @@ class DatabaseTasks(T.Branches):
 
     def released(self):
         """The released tasks that are not blocked and not of a type never started (question, deployment), ranked as the Dispatcher ranks
-        them, as Tasks with their type and requested levels. The Dispatcher's own release of aged embryos (gate release_aged) runs first."""
+        them, as Tasks with their type and the model and effort they request (each None: the policy default). The Dispatcher's own release of aged embryos (gate release_aged) runs first."""
         with self._conn() as conn:
             moved = self._gate(W.release_aged(conn, self.now()))["released"]
             if moved:
@@ -70,11 +76,11 @@ class DatabaseTasks(T.Branches):
                 if r["project_id"] != self.project_id or r["state"] != "released" or r["blocked"] or r["type"] in W.NOT_STARTABLE:
                     continue
                 deps = self._gate(W.get_task(conn, r["task_id"]))["dependencies"]
-                unblocks = sum(1 for d in deps if d["type"] == "blocks" and d["task1_id"] == r["task_id"]
+                unblocks = sum(1 for d in deps if d["task1_id"] == r["task_id"]          # every dependency row is a blocker
                                and by_id.get(d["task2_id"], {}).get("state") in OPEN)
                 out.append(T.Task(id=r["task_id"], repo=self.repo, number=self._number(r["task_id"]), title=r["title"], text=r["description"],
-                                  priority=r["priority"], due=_deadline(r, by_id), blocked=False, unblocks=unblocks, must=r["class"] == "must",
-                                  project=self.project_id, type=r["type"], model_level=r["model_level"], effort_level=r["effort_level"],
+                                  priority=r["priority"], due=_deadline(r, by_id), blocked=False, unblocks=unblocks,
+                                  project=self.project_id, type=r["type"], model=r["model"], effort_level=r["effort_level"],
                                   store="database"))
         log.info("%s: %d released task(s) in the database", self.project_id, len(out))
         return rank(out)
