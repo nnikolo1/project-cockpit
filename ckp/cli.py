@@ -3,7 +3,7 @@
     ckp env set --project P --env production --port 8800 --label com.example.job --data-dir DIR [--token-file F]
     ckp open --project P [--env production] [--host 127.0.0.1]   (the viewer in the browser at its first-visit address; the token is never printed)
     ckp env show --project P                       (the Environments view: environments, live and previous release, deploy log)
-    ckp deploy --project P --repo OWNER/NAME --repo-dir DIR [--env production] [--tag vYYYY.MM.DD-N | --rollback] [--from-release] [--apply]
+    ckp deploy --project P --repo OWNER/NAME --repo-dir DIR [--env production] [--tag vYYYY.MM.DD-N | --rollback] [--task ID] [--from-release] [--apply]
     ckp heartbeat set --job J --url PING_URL [--every-hours H]
     ckp heartbeat run --job J -- COMMAND ...        (runs the command, then pings the job's check: success or fail by its exit code)
     ckp watch [--project P ...]                     (a desktop notification for each missing heartbeat or failed or stale backup)
@@ -57,7 +57,15 @@ def cmd_env_set(a):
     return _out({"ok": True, "data": {"project": a.project, "environments": envs}, "error": None})
 
 
-def cmd_deploy(a, adapter=None, today=None):
+TASK_STORE = None   # the deployment-task store (core_deploy.WorkflowTaskStore); None until the database is the live store (cut-over)
+
+
+def cmd_deploy(a, adapter=None, today=None, store=None):
+    """A deploy; with a live task store (`store`, else TASK_STORE) an applied deploy to production needs `--task ID`, a released task
+    of type deployment of the project and environment (PC-177), and its end moves the task: success to merged, failure or rollback
+    to failed, the deploy log's line as the detail. A refused or not-started deploy leaves the task as it is."""
+    store = store if store is not None else TASK_STORE
+    task_id = getattr(a, "task", None)
     envs = store_env.load(a.project)
     if a.env not in envs:
         return _out({"ok": False, "error": f"no environment {a.env!r} for {a.project}: create it with `ckp env set`", "data": None})
@@ -67,13 +75,65 @@ def cmd_deploy(a, adapter=None, today=None):
         a.tag = releases.previous(a.project)
         if not a.tag:
             return _out({"ok": False, "error": f"no previous release of {a.project} to roll back to", "data": None})
+    task = None
+    if task_id:
+        if store is None:
+            return _out({"ok": False, "error": f"--task {task_id}: the task store is not live yet (it is switched on at the cut-over)", "data": None})
+        try:
+            task = store.task(task_id)
+        except Exception as e:  # noqa: BLE001 - an unreadable store refuses, it never deploys unsanctioned
+            log.exception("task %s not read", task_id)
+            return _refused(a, f"task {task_id} not read: {type(e).__name__}: {e}")
+        bad = core_deploy.check_task(task, task_id, a.project, a.env, None)
+        if bad:
+            return _refused(a, bad)
+        named = core_deploy.task_tags(task)
+        if named and not a.tag:   # the task's text carries the tag: that tag is deployed (created at HEAD when it does not exist yet)
+            a.tag = named[0] if git_adapter.has_tag(a.repo_dir, named[0]) else None
+            if a.tag is None:
+                a.new_tag = named[0]
+    elif store is not None and a.apply and core_deploy.needs_task(a.env):
+        return _refused(a, f"an applied deploy to {a.env} needs --task ID: a released task of type deployment of {a.project}")
     ad = adapter or GitDeployAdapter(a.project, a.repo, a.repo_dir, a.env, from_release=getattr(a, "from_release", False))
-    tag = a.tag or git_adapter.next_tag(a.repo_dir, today or dt.date.today())
+    tag = a.tag or getattr(a, "new_tag", None) or git_adapter.next_tag(a.repo_dir, today or dt.date.today())
+    if task is not None:
+        bad = core_deploy.check_task(task, task_id, a.project, a.env, tag)
+        if bad:
+            return _refused(a, bad, tag)
+    res, beat = _deploy(a, ad, envs, tag)
+    if not isinstance(res.get("data"), dict):
+        res["data"] = {}
+    if not task_id and core_deploy.needs_task(a.env) and not a.apply:   # a dry run needs no task: it says which one the deploy needs
+        res["data"]["task_needed"] = core_deploy.needed_task(a.project, a.env, tag)
+    if a.apply:
+        if beat:
+            monitor.beat(f"deploy-{a.project}", res.get("ok"), ping=notify.ping)
+        rec = _log_line(a, res)
+        to = core_deploy.task_outcome(res) if task_id else None
+        if to:
+            try:
+                store.move(task_id, to, json.dumps(rec, sort_keys=True))
+                log.info("task %s moved to %s", task_id, to)
+                res["data"]["task"] = {"task_id": task_id, "to": to}
+            except Exception as e:  # noqa: BLE001 - the move of the task must not undo the deploy; it is reported
+                log.exception("task %s not moved to %s", task_id, to)
+                res["data"]["task"] = {"task_id": task_id, "to": to, "error": f"{type(e).__name__}: {e}"}
+    return _out(res)
+
+
+def _refused(a, error, tag=None):
+    """A refusal before the deploy starts; an applied one gets its line in the deploy log. The task is left as it is."""
+    res = {"ok": False, "error": error, "data": {"project": a.project, "tag": tag or a.tag, "task": getattr(a, "task", None)},
+           "dry_run": not a.apply}
+    return _out(_logged(a, res) if a.apply else res)
+
+
+def _deploy(a, ad, envs, tag):
     try:
         if a.apply and not a.tag:
             pre = core_deploy.deploy(a.project, tag, envs[a.env], ad, dry_run=True)   # readiness first: a refused deploy leaves no tag behind
             if not pre["ok"]:
-                return _out(_logged(a, pre))
+                return pre, False   # refused before the tag: logged, no heartbeat
             git_adapter.tag(a.repo_dir, tag, "HEAD")
             try:
                 git_adapter.push_tag(a.repo_dir, tag)
@@ -84,9 +144,7 @@ def cmd_deploy(a, adapter=None, today=None):
     except Exception as e:  # noqa: BLE001 - a command prints its failure as a Result, never a traceback
         log.exception("deploy failed")
         res = {"ok": False, "error": f"{type(e).__name__}: {e}", "data": {"project": a.project, "tag": tag}, "dry_run": not a.apply}
-    if a.apply:
-        monitor.beat(f"deploy-{a.project}", res.get("ok"), ping=notify.ping)
-    return _out(_logged(a, res) if a.apply else res)
+    return res, True
 
 
 def cmd_open(a, opener=None):
@@ -145,15 +203,22 @@ def cmd_watch(a):
     return _out(monitor.watch(notify=lambda title, text: notify.desktop(title, text), projects=a.project or None))
 
 
-def _logged(a, res):
-    """One line per applied deploy, rollback or refusal in the deploy log (<home>/deploy-log.jsonl, outside every repository)."""
+def _log_line(a, res):
+    """One line per applied deploy, rollback or refusal in the deploy log (<home>/deploy-log.jsonl, outside every repository); the
+    deployment task, the owner's sanction, stands next to the tag (PC-177). Returns the line."""
     data = res.get("data") or {}
     rec = {"time": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "project": a.project, "env": a.env,
-           "tag": data.get("tag", a.tag), "rollback": bool(a.rollback), "ok": bool(res.get("ok")), "error": res.get("error")}
+           "tag": data.get("tag", a.tag), "task": getattr(a, "task", None), "rollback": bool(a.rollback), "ok": bool(res.get("ok")),
+           "error": res.get("error")}
     try:
         store_io.append_jsonl(layout.deploy_log(), rec)
     except OSError as e:
         log.warning("deploy log not written: %s", e)
+    return rec
+
+
+def _logged(a, res):
+    _log_line(a, res)
     return res
 
 
@@ -421,6 +486,7 @@ def build_parser():
     d.add_argument("--repo-dir", required=True)
     d.add_argument("--env", default="production")
     d.add_argument("--tag")
+    d.add_argument("--task", help="the deployment task (type deployment, released): the owner's sanction; merged or failed when the deploy ends")
     d.add_argument("--apply", action="store_true")
     d.add_argument("--rollback", action="store_true", help="deploy the previous release again (no tag, no gate: it is installed)")
     d.add_argument("--from-release", action="store_true", help="install the tree from the tag's GitHub Release asset instead of the clone")

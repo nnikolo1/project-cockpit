@@ -31,6 +31,11 @@ def tag(repo_dir, tag, sha, *, run=_run):
     log.info("tagged %s at %s in %s", tag, sha, repo_dir)
 
 
+def has_tag(repo_dir, tag, *, run=_run):
+    """True when the tag exists in the clone (a deployment task may name a tag that the applied deploy creates)."""
+    return bool(_git(repo_dir, "tag", "--list", tag, run=run).split())
+
+
 def push_tag(repo_dir, tag, *, run=_run):
     """Publish a release tag to the remote (the hosting service needs it for the deployment record and the release)."""
     _git(repo_dir, "push", "origin", tag, run=run)

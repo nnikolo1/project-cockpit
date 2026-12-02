@@ -109,6 +109,7 @@
   {"path": "tests/ckp/test_cli_open.py", "module": "devops/deployment", "basis": "tests of `ckp open` and ckp/adapters/browser.py (PC-161)"},
   {"path": "tests/test_environments_view.py", "module": "devops/deployment", "basis": "tests the Environments view's endpoint and the deploy action of the server (PC-142)"},
   {"path": "tests/ckp/ops/test_ops_release_asset.py", "module": "githubclient", "basis": "tests the release asset of the deploy command: publish, download, --from-release (PC-142)"},
+  {"path": "tests/ckp/ops/test_ops_deploy_task.py", "module": "devops/deployment", "basis": "tests of `ckp deploy --task`: the deployment task's refusals, tag check, dry run, log line and its move to merged or failed (PC-177)"},
   {"path": "ckp/core/synopsis.py", "module": "taskqueue/dispatcher", "basis": "the session synopsis the Dispatcher copies into a Worker's inbox, marked stale when old (PC-70)"},
   {"path": "tests/ckp/core/test_core_synopsis.py", "module": "taskqueue/dispatcher", "basis": "tests of ckp/core/synopsis.py"},
   {"path": "dispatcher/proxy.py", "module": "taskqueue/dispatcher", "basis": "the host-side reverse proxy the Dispatcher starts; its test is tests/dispatcher/test_proxy.py"},
