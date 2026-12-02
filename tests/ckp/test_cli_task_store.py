@@ -1,6 +1,10 @@
-"""PC-198: every `ckp task` command against the store the project's setting task_store names (a temporary database, fake hosting calls)."""
+"""PC-198, PC-205: every `ckp task` command against the store the project's setting task_store names (a temporary database, fake hosting
+calls): --model and --effort, no class, blockers only, and the priority through the gate."""
+import json
+
 import pytest
 
+from ckp import cli
 from ckp.core import workflow as W
 from ckp.settings import files
 from ckp.store import layout, taskdb
@@ -10,6 +14,7 @@ from tests.ckp.test_cli_task import run_cli
 BASE = ["--project", "p", "--repo", "own/cockpit", "--short", "PC"]
 OWNER = ["--by", "owner"]
 IA = ["--by", "interactive", "--ref", "F-7"]
+OPUS = "claude-opus-5-5"
 
 
 @pytest.fixture
@@ -19,8 +24,8 @@ def db():
     conn = taskdb.open_db(layout.workflow_db())
     assert W.add_project(conn, "PC", "p", "own/cockpit", "owner")["ok"]
     for title in ("one", "two"):
-        W.file_task(conn, "PC", title, "text", "feature", "must", 2, "owner")
-    W.record_analysis(conn, "PC-1", "brief compliance", "owner", "clear")
+        assert W.file_task(conn, "PC", title, "text", "feature", 2, "owner")["ok"]
+    W.record_analysis(conn, "PC-1", "owner", "clear")
     for to, actor in (("released", "owner"), ("wip", None), ("unmerged", None), ("merged", "owner")):
         assert W.move(conn, "PC-2", to, actor)["ok"]
     yield conn
@@ -40,11 +45,13 @@ def no_hosting(run):
 def test_list_and_show(db, capsys):
     run = Run()
     code, out = run_cli(["task", "list", *BASE], run, capsys)
-    assert code == 0 and [t["id"] for t in out["data"]["tasks"]] == ["PC-1", "PC-2"]
+    assert code == 0 and [t["id"] for t in out["data"]["tasks"]] == ["PC-1", "PC-2"] and "class" not in out["data"]["tasks"][0]
     code, out = run_cli(["task", "list", *BASE, "--state", "merged"], run, capsys)
     assert code == 0 and [t["id"] for t in out["data"]["tasks"]] == ["PC-2"]
+    assert W.add_dependency(db, "PC-2", "PC-1", "owner")["ok"] and W.edit_task(db, "PC-1", "owner", model=OPUS, effort_level="max")["ok"]
     code, out = run_cli(["task", "show", "PC-1", *BASE], run, capsys)
-    assert code == 0 and out["data"]["text"] == "text" and out["data"]["analysis"] == "clear"
+    assert code == 0 and out["data"]["text"] == "text" and out["data"]["analysis"] == "clear" and "class" not in out["data"]
+    assert (out["data"]["blockers"], out["data"]["model"], out["data"]["effort"]) == (["PC-2"], OPUS, "max")
     code, out = run_cli(["task", "show", "PC-9", *BASE], run, capsys)
     assert code == 1 and "no task PC-9" in out["error"]
     no_hosting(run)
@@ -52,35 +59,42 @@ def test_list_and_show(db, capsys):
 
 def test_file(db, capsys):
     run = Run()
-    code, out = run_cli(["task", "file", *BASE, *IA, "--title", "T", "--body", "B", "--label", "type:bug", "--label", "nice",
-                         "--label", "module:core", "--priority", "3", "--blocked-by", "PC-1", "--model-level", "cheap"], run, capsys)
+    code, out = run_cli(["task", "file", *BASE, *IA, "--title", "T", "--body", "B", "--label", "type:bug", "--label", "module:core",
+                         "--priority", "3", "--blocked-by", "PC-1", "--model", OPUS, "--effort", "high"], run, capsys)
     assert code == 0 and out["data"]["id"] == "PC-3"
     t = W.get_task(db, "PC-3")["data"]
-    assert (t["type"], t["class"], t["module"], t["priority"], t["model_level"], t["blocked"]) == ("bug", "nice", "core", 3, "cheap", True)
-    code, out = run_cli(["task", "file", *BASE, *OWNER, "--title", "T", "--label", "type:bug", "--label", "nice", "--label", "released"], run, capsys)
+    assert (t["type"], t["module"], t["priority"], t["model"], t["effort_level"], t["blocked"]) == ("bug", "core", 3, OPUS, "high", True)
+    assert t["dependencies"] == [{"task1_id": "PC-1", "task2_id": "PC-3"}]
+    code, out = run_cli(["task", "file", *BASE, *OWNER, "--title", "T", "--label", "type:bug", "--label", "released"], run, capsys)
     assert code == 1 and "not allowed" in out["error"]
+    code, out = run_cli(["task", "file", *BASE, *OWNER, "--title", "T", "--label", "type:bug", "--label", "nice"], run, capsys)
+    assert code == 1 and "no class" in out["error"]
+    code, out = run_cli(["task", "file", *BASE, *OWNER, "--title", "T", "--label", "type:bug", "--model", "a b"], run, capsys)
+    assert code == 1 and "not a model name" in out["error"]
+    assert db.execute("SELECT count(*) FROM task").fetchone()[0] == 3
     no_hosting(run)
 
 
 def test_comment(db, capsys):
     run = Run()
     code, out = run_cli(["task", "comment", "PC-1", *BASE, *IA, "--text", "<!-- analysis: flagged 2026-12-02 -->"], run, capsys)
-    assert code == 0 and out["data"]["analysis"]["type"] == "brief compliance" and out["data"]["analysis"]["result"] == "flagged"
+    assert code == 0 and out["data"]["analysis"]["result"] == "flagged"
     code, out = run_cli(["task", "comment", "PC-1", *BASE, *IA, "--text", "plain words"], run, capsys)
-    assert code == 0 and out["data"]["analysis"]["type"] == "research"
+    assert code == 0 and out["data"]["analysis"]["result"] == "comment"
     no_hosting(run)
 
 
 def test_release_dry_run_then_apply_and_refusals(db, capsys):
     run = Run()
-    code, out = run_cli(["task", "release", "PC-1", *BASE, *OWNER, "--effort-level", "high"], run, capsys)
+    code, out = run_cli(["task", "release", "PC-1", *BASE, *OWNER, "--effort", "high", "--model", OPUS], run, capsys)
     assert code == 0 and out["data"]["applied"] is False and state(db, "PC-1") == "embryo"
-    code, out = run_cli(["task", "release", "PC-1", *BASE, *OWNER, "--effort-level", "high", "--apply"], run, capsys)
+    code, out = run_cli(["task", "release", "PC-1", *BASE, *OWNER, "--effort", "high", "--model", OPUS, "--apply"], run, capsys)
     assert code == 0 and out["data"]["applied"] is True and state(db, "PC-1") == "released"
-    assert W.get_task(db, "PC-1")["data"]["effort_level"] == "high"
+    t = W.get_task(db, "PC-1")["data"]
+    assert (t["model"], t["effort_level"]) == (OPUS, "high")
     code, out = run_cli(["task", "release", "PC-1", *BASE, *OWNER, "--apply"], run, capsys)
     assert code == 1 and "only embryos" in out["error"]
-    W.file_task(db, "PC", "three", "x", "feature", "must", 2, "owner")
+    W.file_task(db, "PC", "three", "x", "feature", 2, "owner")
     code, out = run_cli(["task", "release", "PC-3", *BASE, *OWNER, "--apply"], run, capsys)
     assert code == 1 and "not recorded" in out["error"] and state(db, "PC-3") == "embryo"
     no_hosting(run)
@@ -88,12 +102,35 @@ def test_release_dry_run_then_apply_and_refusals(db, capsys):
 
 def test_set(db, capsys):
     run = Run()
-    code, out = run_cli(["task", "set", "PC-1", *BASE, *IA, "--model-level", "strong"], run, capsys)
-    assert code == 0 and out["data"]["applied"] is False and W.get_task(db, "PC-1")["data"]["model_level"] is None
-    code, out = run_cli(["task", "set", "PC-1", *BASE, *IA, "--model-level", "strong", "--apply"], run, capsys)
-    assert code == 0 and W.get_task(db, "PC-1")["data"]["model_level"] == "strong"
-    code, out = run_cli(["task", "set", "PC-2", *BASE, *IA, "--model-level", "cheap", "--apply"], run, capsys)
+    code, out = run_cli(["task", "set", "PC-1", *BASE, *IA, "--model", OPUS], run, capsys)
+    assert code == 0 and out["data"]["applied"] is False and W.get_task(db, "PC-1")["data"]["model"] is None
+    code, out = run_cli(["task", "set", "PC-1", *BASE, *IA, "--model", OPUS, "--effort", "low", "--apply"], run, capsys)
+    t = W.get_task(db, "PC-1")["data"]
+    assert code == 0 and (t["model"], t["effort_level"]) == (OPUS, "low")
+    code, out = run_cli(["task", "set", "PC-1", *BASE, *IA, "--model", "none", "--apply"], run, capsys)
+    assert code == 0 and W.get_task(db, "PC-1")["data"]["model"] is None
+    code, out = run_cli(["task", "set", "PC-2", *BASE, *IA, "--model", OPUS, "--apply"], run, capsys)
     assert code == 1 and "merged" in out["error"]
+    no_hosting(run)
+
+
+def test_priority(db, capsys):
+    run, lines = Run(), []
+
+    def go(*extra):
+        a = cli.build_parser().parse_args(["task", "priority", "PC-1", *extra, *BASE])
+        code = a.func(a, run=run, log_action=lambda p, rec: lines.append(rec))
+        return code, json.loads(capsys.readouterr().out)
+    code, out = go("P1", "--by", "owner")
+    assert code == 0 and out["data"]["applied"] is False and W.get_task(db, "PC-1")["data"]["priority"] == 2 and lines == []
+    code, out = go("P1", "--by", "interactive", "--ref", "F-1500", "--apply")
+    assert code == 0 and out["data"]["after"] == ["P1", "type:feature"] and W.get_task(db, "PC-1")["data"]["priority"] == 1
+    assert [(r["task"], r["by"], r["ref"]) for r in lines] == [("PC-1", "interactive, on instruction", "F-1500")]
+    code, out = go("P3", "--by", "interactive", "--apply")
+    assert code == 1 and "--ref" in out["error"] and W.get_task(db, "PC-1")["data"]["priority"] == 1
+    a = cli.build_parser().parse_args(["task", "priority", "PC-2", "P3", "--by", "owner", "--apply", *BASE])
+    code = a.func(a, run=run, log_action=lambda p, rec: lines.append(rec))
+    assert code == 1 and "PC-2 is merged" in json.loads(capsys.readouterr().out)["error"] and len(lines) == 1
     no_hosting(run)
 
 
@@ -112,18 +149,11 @@ def test_cancel_and_close(db, capsys):
     no_hosting(run)
 
 
-def test_labels(db, capsys):
-    run = Run()
-    code, out = run_cli(["task", "labels", *BASE, "--apply"], run, capsys)
-    assert code == 0 and out["data"]["created"] == [] and "fields" in out["data"]["note"]
-    no_hosting(run)
-
-
 # --- the actor
 
 @pytest.mark.parametrize("cmd", [
-    ["file", "--title", "T", "--label", "type:bug", "--label", "nice"], ["comment", "PC-1", "--text", "x"], ["release", "PC-1"],
-    ["set", "PC-1", "--model-level", "cheap"], ["cancel", "PC-1"], ["close", "PC-2"],
+    ["file", "--title", "T", "--label", "type:bug"], ["comment", "PC-1", "--text", "x"], ["release", "PC-1"],
+    ["set", "PC-1", "--model", OPUS], ["cancel", "PC-1"], ["close", "PC-2"],
 ])
 def test_a_write_to_the_database_needs_by(db, capsys, cmd):
     code, out = run_cli(["task", *cmd, *BASE], Run(), capsys)
@@ -131,11 +161,15 @@ def test_a_write_to_the_database_needs_by(db, capsys, cmd):
 
 
 @pytest.mark.parametrize("store", ["github", "database"])
-def test_by_interactive_without_ref_is_refused(db, capsys, store):
+@pytest.mark.parametrize("cmd", [["release", "PC-1", "--apply"], ["priority", "PC-1", "P1", "--apply"]])
+def test_by_interactive_without_ref_is_refused(db, capsys, store, cmd):
     files.write(files.path("project", "p"), {"task_store": store})
     run = Run([with_analysis(1, "clear")])
-    code, out = run_cli(["task", "release", "PC-1", *BASE, "--by", "interactive", "--apply"], run, capsys)
+    a = cli.build_parser().parse_args(["task", *cmd, *BASE, "--by", "interactive"])
+    code = a.func(a, run=run)
+    out = json.loads(capsys.readouterr().out)
     assert code == 1 and "--ref" in out["error"] and state(db, "PC-1") == "embryo" and run.calls == []
+    assert W.get_task(db, "PC-1")["data"]["priority"] == 2
 
 
 # --- the github store: unchanged, the default and the fallback rule

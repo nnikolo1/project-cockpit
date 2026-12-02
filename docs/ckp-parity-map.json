@@ -353,9 +353,13 @@
    "target": "ckp task set",
    "basis": "already on the new structure"
   },
-  "command:ckp task labels": {
-   "target": "ckp task labels",
-   "basis": "already on the new structure"
+  "command:ckp models list": {
+   "target": "ckp models list",
+   "basis": "already on the new structure (PC-205: the model lookup of the workflow database)"
+  },
+  "command:ckp models set": {
+   "target": "ckp models set",
+   "basis": "already on the new structure (PC-205: register a model by name before its first use, or retire it)"
   },
   "command:ckp task priority": {
    "target": "ckp task priority",

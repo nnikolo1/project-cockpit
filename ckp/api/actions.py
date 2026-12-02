@@ -122,7 +122,7 @@ def levels_act(p, form, S, run):
         if failed:   # GitHub failed, the request was fine: 502 as for every other action
             raise RuntimeError(r["error"])
         raise ValueError(r["error"].replace(core_tasks.task_id_of(p, t["number"]), t["key"]))
-    lv = r["data"]["levels"]
+    lv = r["data"]["request"]
     return f"{t['key']} levels: model {lv['model'] or 'default'}, effort {lv['effort'] or 'default'}", [c for c in calls if c[:2] == ["issue", "edit"]]
 
 
@@ -147,7 +147,7 @@ def _plan(form, S, repo, simulate):
             raise ValueError(f"unknown module {mod!r}")
         labels = [f"type:{typ}", cls] + ([f"module:{mod}"] if mod else [])
         ops = [["label", "create", l, "-R", repo] for l in labels]  # tolerated if they exist
-        labels += new_levels(form)   # never created here: `ckp task labels` creates them; _do_act checks that they exist
+        labels += new_levels(form)   # never created here: `ckp task file|release|set` create them; _do_act checks that they exist
         ops.append(["api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={title}", "-f", f"body={form.get('desc') or ''}"] + [x for l in labels for x in ("-f", f"labels[]={l}")])
         if form.get("parent"):
             ops.append(["api", "-X", "POST", f"repos/{repo}/issues/{_task(S, form['parent'])['number']}/sub_issues", "-F", "sub_issue_id={id}"])

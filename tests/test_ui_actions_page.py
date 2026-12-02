@@ -214,11 +214,15 @@ def test_levels_are_shown_with_the_tasks_own_request_marked_and_the_refusal_once
 
 
 def test_the_page_levels_are_the_models():
-    """The page's level values are those of ckp/core/tasks_model.py (the server checks them; the page only offers them)."""
+    """The page's effort values are those of ckp/core/tasks_model.py (the server checks them; the page only offers them); its model
+    values are model names the server accepts (the dropdown from the model lookup is the page's own task, ERM baseline 5 of 6)."""
     import re
     from ckp.core import tasks_model as M
     m = re.search(r"const LEVELS=\{model:\[([^\]]*)\],effort:\[([^\]]*)\]\};", PAGE)
-    assert m and [re.findall(r"'([^']+)'", g) for g in m.groups()] == [list(M.LEVELS["model"]), list(M.LEVELS["effort"])]
+    models, efforts = [re.findall(r"'([^']+)'", g) for g in m.groups()]
+    assert efforts == list(M.EFFORTS)
+    for name in models:
+        M.check_request(model=name)
 
 
 @pytest.mark.ui_action("form:edit", "form:edit/refused")

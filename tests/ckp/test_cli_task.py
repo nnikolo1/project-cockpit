@@ -77,65 +77,71 @@ def test_cancel_and_close_are_dry_runs_without_apply(capsys):
     assert code == 1 and not out["ok"]
 
 
-# --- the levels (PC-193)
+# --- the request: --model and --effort (PC-205, replacing the levels of PC-193)
 LBASE = ["--project", "p", "--repo", "own/cockpit", "--short", "PC"]
+OPUS = "claude-opus-5-5"
 
 
-def test_file_with_level_options(capsys):
-    from tests.ckp.core.test_task_levels import LRun
-    run = LRun()
-    code, out = run_cli(["task", "file", *LBASE, "--title", "T", "--model-level", "cheap", "--effort-level", "max"], run, capsys)
+def test_file_with_model_and_effort_creates_the_lacking_labels(capsys):
+    from tests.ckp.core.test_task_request import LRun
+    run = LRun(labels=["effort:max"])
+    code, out = run_cli(["task", "file", *LBASE, "--title", "T", "--model", OPUS, "--effort", "max"], run, capsys)
     create = next(c for c in run.calls if c[:3] == ["gh", "issue", "create"])
-    assert code == 0 and "model-level:cheap" in create and "effort-level:max" in create
+    assert code == 0 and f"model:{OPUS}" in create and "effort:max" in create and out["data"]["labels_created"] == [f"model:{OPUS}"]
 
 
-def test_level_options_take_only_the_known_values():
+def test_file_has_no_class(capsys):
+    from tests.ckp.core.test_task_request import LRun
+    run = LRun()
+    code, out = run_cli(["task", "file", *LBASE, "--title", "T", "--label", "must"], run, capsys)
+    assert code == 1 and "no class" in out["error"] and run.calls == []
+
+
+def test_the_options_and_their_values():
     import pytest
-    for opt, bad in (("--model-level", "huge"), ("--effort-level", "strong")):
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["task", "set", "PC-1", *LBASE, "--effort", "strong"])
+    for old in ("--model-level", "--effort-level"):
         with pytest.raises(SystemExit):
-            cli.build_parser().parse_args(["task", "set", "PC-1", *LBASE, opt, bad])
-    a = cli.build_parser().parse_args(["task", "set", "PC-1", *LBASE, "--model-level", "none"])
-    assert a.model_level == "none" and a.effort_level is None and not a.apply
+            cli.build_parser().parse_args(["task", "set", "PC-1", *LBASE, old, "high"])
+    a = cli.build_parser().parse_args(["task", "set", "PC-1", *LBASE, "--model", "none"])
+    assert a.model == "none" and a.effort is None and not a.apply
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["task", "labels", *LBASE])   # replaced by the writes that create what they need
 
 
 def test_set_is_a_dry_run_without_apply_and_refused_once_wip(capsys):
-    from tests.ckp.core.test_task_levels import LRun
-    run = LRun([node(5, ["released", "effort-level:low"]), node(6, ["wip"])])
-    code, out = run_cli(["task", "set", "PC-5", *LBASE, "--effort-level", "high"], run, capsys)
-    assert code == 0 and out["data"]["applied"] is False and not any(c[:3] == ["gh", "issue", "edit"] for c in run.calls)
-    code, out = run_cli(["task", "set", "PC-5", *LBASE, "--effort-level", "high", "--apply"], run, capsys)
-    assert code == 0 and out["data"]["after"] == ["effort-level:high", "released"]
-    assert ["gh", "issue", "edit", "5", "--repo", "own/cockpit", "--add-label", "effort-level:high", "--remove-label", "effort-level:low"] in run.calls
-    code, out = run_cli(["task", "set", "PC-6", *LBASE, "--model-level", "strong", "--apply"], run, capsys)
+    from tests.ckp.core.test_task_request import LRun
+    run = LRun([node(5, ["released", "effort:low"]), node(6, ["wip"])])
+    code, out = run_cli(["task", "set", "PC-5", *LBASE, "--effort", "high"], run, capsys)
+    assert code == 0 and out["data"]["applied"] is False and out["data"]["labels_missing"] == ["effort:high"]
+    assert not any(c[:3] in (["gh", "issue", "edit"], ["gh", "label", "create"]) for c in run.calls)
+    code, out = run_cli(["task", "set", "PC-5", *LBASE, "--effort", "high", "--apply"], run, capsys)
+    assert code == 0 and out["data"]["after"] == ["effort:high", "released"] and "effort:high" in run.labels
+    assert ["gh", "issue", "edit", "5", "--repo", "own/cockpit", "--add-label", "effort:high", "--remove-label", "effort:low"] in run.calls
+    code, out = run_cli(["task", "set", "PC-6", *LBASE, "--model", OPUS, "--apply"], run, capsys)
     assert code == 1 and "PC-6 is wip" in out["error"]
+    code, out = run_cli(["task", "set", "PC-5", *LBASE, "--model", "two words"], run, capsys)
+    assert code == 1 and "not a model name" in out["error"]
 
 
-def test_release_with_levels(capsys):
+def test_release_with_model(capsys):
     from tests.ckp.core.test_core_tasks import with_analysis
-    from tests.ckp.core.test_task_levels import LRun
+    from tests.ckp.core.test_task_request import LRun
     run = LRun([with_analysis(7, "clear")])
-    code, out = run_cli(["task", "release", "PC-7", *LBASE, "--model-level", "strong", "--apply"], run, capsys)
-    assert code == 0 and out["data"]["after"] == ["model-level:strong", "released"]
+    code, out = run_cli(["task", "release", "PC-7", *LBASE, "--model", OPUS, "--apply"], run, capsys)
+    assert code == 0 and out["data"]["after"] == [f"model:{OPUS}", "released"] and f"model:{OPUS}" in run.labels
 
 
 def test_set_calls_the_core_function_of_the_github_store(capsys, monkeypatch):
     seen = []
 
-    def fake(proj, tid, model_level=None, effort_level=None, apply=False, **kw):
-        seen.append((tid, model_level, effort_level, apply, kw.get("store")))
+    def fake(proj, tid, model=None, effort=None, apply=False, **kw):
+        seen.append((tid, model, effort, apply, kw.get("store")))
         return dict(ok=True, data=None, error=None)
     monkeypatch.setattr(core_tasks, "set_levels", fake)
-    code, _ = run_cli(["task", "set", "PC-5", *LBASE, "--model-level", "cheap", "--apply"], Run(), capsys)
-    assert code == 0 and seen == [("PC-5", "cheap", None, True, None)]   # the database store: tests/ckp/test_cli_task_store.py
-
-
-def test_labels_dry_run_and_apply(capsys):
-    from tests.ckp.core.test_task_levels import LRun
-    run = LRun(labels=[])
-    code, out = run_cli(["task", "labels", *LBASE], run, capsys)
-    assert code == 0 and len(out["data"]["missing"]) == 8 and not any(c[:3] == ["gh", "label", "create"] for c in run.calls)
-    code, out = run_cli(["task", "labels", *LBASE, "--apply"], run, capsys)
-    assert code == 0 and len(out["data"]["created"]) == 8 and len(run.labels) == 8
+    code, _ = run_cli(["task", "set", "PC-5", *LBASE, "--model", OPUS, "--apply"], Run(), capsys)
+    assert code == 0 and seen == [("PC-5", OPUS, None, True, None)]   # the database store: tests/ckp/test_cli_task_store.py
 
 
 # --- the priority (PC-196)

@@ -9,12 +9,13 @@
     ckp watch [--project P ...]                     (a desktop notification for each missing heartbeat or failed or stale backup)
 
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
-    ckp task file|release|set ... [--model-level cheap|standard|strong|none] [--effort-level low|medium|high|xhigh|max|none]   (PC-193)
-    ckp task labels --project P [--apply]           (the eight level labels the repository lacks; --apply creates exactly those)
-    ckp task priority ID P1|P2|P3 --project P --by owner|interactive [--ref F-n] [--apply]   (PC-196: up to WIP; replaces any other)
+    ckp task file|release|set ... [--model NAME|none] [--effort low|medium|high|xhigh|max|none]   (PC-205: the request; set and release
+                                                    up to WIP; on GitHub the labels model:<name> and effort:<level>, created when lacking)
+    ckp task priority ID P1|P2|P3 --project P --by owner|interactive [--ref F-n] [--db FILE] [--apply]   (PC-196, PC-205: up to WIP)
     ckp task ... [--db FILE --by owner|interactive [--ref F-n]]   (PC-198: the store is the project setting task_store, github or
                                                     database; under database every write goes through the gate as --by)
-    ckp task file ... [--priority N] [--blocked-by ID ...]   (database store only)
+    ckp task file ... [--priority N] [--blocked-by ID ...]   (database store only; no class: must and nice are refused)
+    ckp models list [--db FILE] | set NAME [--retired 0|1] --by owner|interactive [--ref F-n] [--db FILE] [--apply]   (the model lookup)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
     ckp task import --project P --db FILE [--repo OWNER/NAME --short S] [--by owner|interactive]
                     [--default-type T --default-priority N] [--apply]   (PC-182: a plan unless --apply)
@@ -518,6 +519,38 @@ def _cutover_parser(sub):
     common(p)
 
 
+# --- ckp models (PC-205): the model lookup of the workflow database, ckp/core/tasks_db.py ---
+def cmd_models(a):
+    from ckp.core import tasks_db
+    from ckp.store import taskdb
+    db = pathlib.Path(a.db).expanduser() if a.db else layout.workflow_db()
+    if not db.is_file():
+        return _out({"ok": False, "error": f"no database at {db}: import the tasks first (`ckp task import`)", "data": None})
+    conn = taskdb.open_db(db)
+    try:
+        if a.sub == "list":
+            return _out(tasks_db.models(conn))
+        return _out(tasks_db.set_model(conn, a.name, a.retired, a.apply, by=a.by, ref=a.ref))
+    finally:
+        conn.close()
+
+
+def _models_parser(sub):
+    ms = sub.add_parser("models", help="the model lookup: list, set (register a model before its first use, or retire it)").add_subparsers(
+        dest="sub", required=True)
+    p = ms.add_parser("list", help="the models by name with their retired flag")
+    p.add_argument("--db", help="the workflow database (default: <home>/workflow.db)")
+    p.set_defaults(func=cmd_models)
+    p = ms.add_parser("set", help="register a model by name or set its retired flag (a dry run unless --apply)")
+    p.add_argument("name", help="the vendor's model name with its version, e.g. claude-opus-5-5")
+    p.add_argument("--retired", type=int, choices=(0, 1), help="1 hides the model from the dropdown (default for a new model: 0)")
+    p.add_argument("--by", required=True, choices=("owner", "interactive"))
+    p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction, e.g. F-1262")
+    p.add_argument("--db", help="the workflow database (default: <home>/workflow.db)")
+    p.add_argument("--apply", action="store_true")
+    p.set_defaults(func=cmd_models)
+
+
 # --- ckp task (PC-140 slice 2, part B) ---
 def _task_project(a):
     """The project record of the task commands: from the registry when it has `a.project`, else from --repo/--short."""
@@ -534,7 +567,7 @@ def _task_project(a):
     return {"name": a.project, "repo": a.repo, "short": a.short or a.repo.split("/")[1]}
 
 
-WRITES =("file_task", "comment", "release_task", "set_levels", "cancel_task", "close_task")   # under `database`: --by is required
+WRITES = ("file_task", "comment", "release_task", "set_levels", "set_priority", "cancel_task", "close_task")   # under `database`: --by is required
 
 
 def _task_cmd(a, name, *args, run=None, db_only=None, **kw):
@@ -583,7 +616,7 @@ def cmd_task_show(a, run=None):
 
 
 def _levels(a):
-    return {"model_level": a.model_level, "effort_level": a.effort_level}
+    return {"model": a.model, "effort": a.effort}
 
 
 def cmd_task_file(a, run=None):
@@ -600,13 +633,8 @@ def cmd_task_release(a, run=None):
 
 
 def cmd_task_set(a, run=None):
-    """PC-193: set or clear the model and effort levels of a task that is not yet WIP (a dry run unless --apply)."""
+    """PC-205: set or clear the model and effort a task requests while it is not yet WIP (a dry run unless --apply)."""
     return _task_cmd(a, "set_levels", a.id, apply=a.apply, **_levels(a), run=run)
-
-
-def cmd_task_labels(a, run=None):
-    """PC-193: the level labels the project's repository lacks; with --apply, create exactly those."""
-    return _task_cmd(a, "level_labels", a.apply, run=run)
 
 
 def cmd_task_cancel(a, run=None):
@@ -614,7 +642,8 @@ def cmd_task_cancel(a, run=None):
 
 
 def cmd_task_priority(a, run=None, log_action=None):
-    """PC-196: set the priority label P1, P2 or P3 by the owner or by the interactive agent on instruction (a dry run unless --apply)."""
+    """PC-196: set the priority P1, P2 or P3 by the owner or by the interactive agent on instruction (a dry run unless --apply); under the
+    database store the gate's edit of the priority (PC-205)."""
     return _task_cmd(a, "set_priority", a.id, a.priority, a.apply, run=run, by=a.by, ref=a.ref,
                      **({"log_action": log_action} if log_action else {}))
 
@@ -653,22 +682,23 @@ def cmd_task_import(a, run=None, now=None):
 
 
 def level_options(p):
-    """--model-level and --effort-level (PC-193); `none` clears a level."""
-    from ckp.core.tasks_model import LEVELS
-    p.add_argument("--model-level", choices=(*LEVELS["model"], "none"), help="the model level the task requests (none clears it)")
-    p.add_argument("--effort-level", choices=(*LEVELS["effort"], "none"), help="the effort level the task requests (none clears it)")
+    """--model and --effort (PC-205); `none` clears one."""
+    from ckp.core.tasks_model import EFFORTS
+    p.add_argument("--model", help="the model the task requests: the vendor's name with its version, e.g. claude-opus-5-5 (none clears it)")
+    p.add_argument("--effort", choices=(*EFFORTS, "none"), help="the effort the task requests (none clears it)")
 
 
 def _add_task_parsers(sub):
-    t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, set (the levels), labels, "
-                       "cancel, close").add_subparsers(dest="sub", required=True)
+    t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, set (the model and effort), "
+                       "priority, cancel, close").add_subparsers(dest="sub", required=True)
 
-    def common(p, store=False):
+    def common(p, store=False, by=True):
         p.add_argument("--project", required=True)
         p.add_argument("--repo", help="OWNER/NAME, when the project is not in the registry")
         p.add_argument("--short", help="task-id prefix (default: the repository name)")
         if store:   # PC-198: the store is the project's setting task_store (github or database)
             p.add_argument("--db", help="the workflow database (default: <home>/workflow.db); used when task_store is database")
+        if store and by:
             p.add_argument("--by", choices=("owner", "interactive"), help="the actor of a write to the database (required there)")
             p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction, e.g. F-1262")
     p = t.add_parser("list")
@@ -684,36 +714,33 @@ def _add_task_parsers(sub):
     p.add_argument("--title", required=True)
     p.add_argument("--body", default="")
     p.add_argument("--label", action="append", default=[],
-                   help="a label; with the database store type:<T>, must|nice and module:<M> are the task's type, class and module")
+                   help="a label; with the database store type:<T> and module:<M> are the task's type and module (no class)")
     p.add_argument("--priority", type=int, choices=(1, 2, 3), help="database store only: the priority (default 2)")
-    p.add_argument("--blocked-by", action="append", default=[], help="database store only: a task that blocks the new one (repeatable)")
+    p.add_argument("--blocked-by", action="append", default=[], help="database store only: a task that blocks the new one (repeatable; "
+                   "a blocker row, nothing else)")
     level_options(p)
     p.set_defaults(func=cmd_task_file)
     p = t.add_parser("comment", help="a comment on the task's issue; with the database store (no comments there) an analysis record: "
-                     "the marker <!-- analysis: clear DATE --> (or flagged, stale) as a brief compliance, any other text as a research "
-                     "record with the text as its detail")
+                     "the marker <!-- analysis: clear DATE --> (or flagged, stale) with that result, any other text with the result "
+                     "comment and the text as its detail")
     common(p, True)
     p.add_argument("id")
     p.add_argument("--text", required=True)
     p.set_defaults(func=cmd_task_comment)
-    p = t.add_parser("release", help="release a clear embryo, with its levels when given (a dry run unless --apply)")
+    p = t.add_parser("release", help="release a clear embryo, with its model and effort when given (a dry run unless --apply)")
     common(p, True)
     p.add_argument("id")
     p.add_argument("--apply", action="store_true")
     level_options(p)
     p.set_defaults(func=cmd_task_release)
-    p = t.add_parser("set", help="set or clear the model and effort levels of a task not yet WIP (a dry run unless --apply)")
+    p = t.add_parser("set", help="set or clear the model and effort a task not yet WIP requests (a dry run unless --apply)")
     common(p, True)
     p.add_argument("id")
     p.add_argument("--apply", action="store_true")
     level_options(p)
     p.set_defaults(func=cmd_task_set)
-    p = t.add_parser("labels", help="the eight level labels the repository lacks; --apply creates exactly those (a dry run unless --apply)")
-    common(p, True)
-    p.add_argument("--apply", action="store_true")
-    p.set_defaults(func=cmd_task_labels)
-    p = t.add_parser("priority", help="set the priority label P1, P2 or P3 of a task up to WIP, replacing any other (a dry run unless --apply)")
-    common(p)
+    p = t.add_parser("priority", help="set the priority P1, P2 or P3 of a task up to WIP, replacing any other (a dry run unless --apply)")
+    common(p, True, by=False)
     p.add_argument("id")
     p.add_argument("priority", help="P1, P2 or P3")
     p.add_argument("--apply", action="store_true")
@@ -792,6 +819,7 @@ def build_parser():
     _jobs_parser(sub)
     _usage_parser(sub)
     _cutover_parser(sub)
+    _models_parser(sub)
     return p
 
 

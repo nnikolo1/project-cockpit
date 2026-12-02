@@ -182,19 +182,21 @@ def test_a_github_failure_is_502_with_its_text():
     assert (code, body) == (502, dict(error="GitHub: gh down"))
 
 
-# --- the levels of a task (PC-193): the page's action calls ckp.core.tasks.set_levels, the function of `ckp task set`
-LEVEL_LABELS = ["model-level:cheap", "model-level:standard", "model-level:strong", "effort-level:low", "effort-level:medium",
-                "effort-level:high", "effort-level:xhigh", "effort-level:max"]
+# --- the request of a task (PC-193, PC-205): the page's action calls ckp.core.tasks.set_levels, the function of `ckp task set`; the labels
+# are model:<name> and effort:<level>, created by set_levels when the repository lacks them
+LEVEL_LABELS = ["model:cheap", "model:strong", "effort:low", "effort:medium", "effort:high", "effort:xhigh", "effort:max"]
 
 
 def lact(have=LEVEL_LABELS, **form):
-    """act() with a repository that has the labels `have`: -> (status, body, every gh call)."""
+    """act() with a repository that has the labels `have` (`label create` adds one): -> (status, body, every gh call)."""
     import json
-    calls = []
+    calls, have = [], set(have)
 
     def run(op):
         calls.append(op)
-        return json.dumps([dict(name=n) for n in have]) if op[:2] == ["label", "list"] else ""
+        if op[:2] == ["label", "create"]:
+            have.add(op[2])
+        return json.dumps([dict(name=n) for n in sorted(have)]) if op[:2] == ["label", "list"] else ""
     code, body = C.do_act(form, run=run, state=S, p=P)
     return code, body, calls
 
@@ -203,20 +205,21 @@ def lact(have=LEVEL_LABELS, **form):
 def test_levels():
     code, body, calls = lact(action="levels", n=2, model="strong", effort="none")
     assert code == 200 and body["msg"] == "#2 levels: model strong, effort default"
-    assert calls[-1] == ["issue", "edit", "2", "--repo", R, "--add-label", "model-level:strong"]
+    assert calls[-1] == ["issue", "edit", "2", "--repo", R, "--add-label", "model:strong"]
     code, body, calls = lact(action="levels", n=3, model="strong", effort="high")
-    assert (code, body["error"]) == (400, "#3 is wip; its levels can be set only while it is embryo or released (not yet WIP)") and calls == []
-    code, body, calls = lact(action="levels", n=1, model="huge")
-    assert code == 400 and "unknown model level 'huge'" in body["error"] and calls == []
-    code, body, calls = lact(have=[], action="levels", n=1, effort="max")
-    assert code == 400 and body["error"].startswith("labels missing in o/r: effort-level:max; create them with `ckp task labels --project proj")
-    assert not any(c[:2] == ["issue", "edit"] for c in calls)
+    assert (code, body["error"]) == (400, "#3 is wip; its model and effort can be set only while it is embryo or released (not yet WIP)")
+    assert calls == []
+    code, body, calls = lact(action="levels", n=1, effort="huge")
+    assert code == 400 and "unknown effort 'huge'" in body["error"] and calls == []
+    code, body, calls = lact(have=[], action="levels", n=1, effort="max")   # the lacking label is created, then set
+    assert code == 200 and calls[-1] == ["issue", "edit", "1", "--repo", R, "--add-label", "effort:max"]
+    assert ["label", "create", "effort:max", "--repo", R, "--description", "the effort a task requests for its Worker: max"] in calls
 
 
 def test_levels_github_failure_is_502():
     code, body = C.do_act(dict(action="levels", n=1, model="none"), run=lambda op: (_ for _ in ()).throw(RuntimeError("gh down")), state=S, p=P)
     assert code == 200   # nothing to clear on #1: no call
-    labelled = dict(S, tasks=[dict(t, labels=["model-level:cheap"]) if t["number"] == 1 else t for t in S["tasks"]])
+    labelled = dict(S, tasks=[dict(t, labels=["model:cheap"]) if t["number"] == 1 else t for t in S["tasks"]])
     code, body = C.do_act(dict(action="levels", n=1, model="none"), state=labelled, p=P,
                           run=lambda op: (_ for _ in ()).throw(RuntimeError("gh down")))
     assert code == 502 and "gh down" in body["error"]
@@ -226,8 +229,8 @@ def test_levels_and_set_levels_are_the_same_function(monkeypatch):
     from ckp.core import tasks as core_tasks
     seen = []
 
-    def fake(project, task_id, model_level=None, effort_level=None, apply=False, **kw):
-        seen.append((task_id, model_level, effort_level, apply, kw["current"]["stage"]))
+    def fake(project, task_id, model=None, effort=None, apply=False, **kw):
+        seen.append((task_id, model, effort, apply, kw["current"]["stage"]))
         return dict(ok=False, data=None, error="refused by set_levels")
     monkeypatch.setattr(core_tasks, "set_levels", fake)
     code, body, _ = lact(action="levels", n=1, model="cheap", effort="")
@@ -236,9 +239,10 @@ def test_levels_and_set_levels_are_the_same_function(monkeypatch):
 
 def test_new_with_levels_checks_that_the_labels_exist():
     code, body, calls = lact(action="new", title="Do it", desc="", type="bug", cls="must", model="cheap", effort="max")
-    assert code == 200 and calls[-1][-2:] == ["-f", "labels[]=effort-level:max"] and "labels[]=model-level:cheap" in calls[-1]
-    assert not any(c[:3] == ["label", "create", "model-level:cheap"] for c in calls)   # never created by the page
-    code, body, calls = lact(have=["effort-level:max"], action="new", title="Do it", type="bug", cls="must", model="cheap", effort="max")
-    assert code == 400 and body["error"].startswith("labels missing in o/r: model-level:cheap;") and not any(c[0] == "api" for c in calls)
+    assert code == 200 and calls[-1][-2:] == ["-f", "labels[]=effort:max"] and "labels[]=model:cheap" in calls[-1]
+    assert not any(c[:3] == ["label", "create", "model:cheap"] for c in calls)   # not created by the page's new-task form
+    code, body, calls = lact(have=["effort:max"], action="new", title="Do it", type="bug", cls="must", model="cheap", effort="max")
+    assert code == 400 and body["error"].startswith("labels missing in o/r: model:cheap;") and not any(c[0] == "api" for c in calls)
     code, body, calls = lact(action="new", title="Do it", type="bug", cls="must", effort="huge")
-    assert code == 400 and "unknown effort level 'huge'" in body["error"]
+    assert code == 400 and "unknown effort 'huge'" in body["error"]
+

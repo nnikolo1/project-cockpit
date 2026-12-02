@@ -505,6 +505,30 @@ def record_job(conn, task_id, worker, started_at, ended_at, outcome, requests, i
 
 
 @_gate
+def set_model(conn, name, actor, retired=None):
+    """Register a model by name before its first use (retired 0 unless given), or set the `retired` flag of a known one (None keeps
+    it). The owner or the interactive actor; returns the row before (None when it was new) and after."""
+    _actor(actor, WRITERS)
+    if retired is not None and retired not in (0, 1):
+        raise Refused(f"retired must be 0 or 1, not {retired!r}")
+    if name is None:
+        raise Refused("a model needs its name")
+
+    def work():
+        _model(conn, name)
+        before = _one(conn, "SELECT name, retired FROM model WHERE name=?", (name,))
+        if before is None:
+            conn.execute("INSERT INTO model (name, retired) VALUES (?, ?)", (name, retired or 0))
+        elif retired is not None and retired != before["retired"]:
+            conn.execute("UPDATE model SET retired=? WHERE name=?", (retired, name))
+        return before, _one(conn, "SELECT name, retired FROM model WHERE name=?", (name,))
+
+    before, after = _write(conn, work)
+    log.info("model %s set by %s: %s -> %s", name, actor, before, after)
+    return {"before": before, "after": after}
+
+
+@_gate
 def record_quota(conn, actor, at, source, window, percent, resets_at):
     """Record one quota reading: the Dispatcher, the owner or the interactive actor; never a Worker.
     Append-only: no function updates or deletes a reading."""

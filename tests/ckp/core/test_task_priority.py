@@ -38,9 +38,9 @@ def test_set_on_a_task_without_a_priority():
 
 
 def test_change_replaces_the_other_priority_and_keeps_every_other_label():
-    run, log = Run([node(5, ["released", "P2", "bug", "model-level:cheap"])]), Log()
+    run, log = Run([node(5, ["released", "P2", "bug", "model:opus_5"])]), Log()
     r = setp(run, log, p="P3", apply=True)
-    assert r["ok"] and r["data"]["after"] == ["P3", "bug", "model-level:cheap", "released"]
+    assert r["ok"] and r["data"]["after"] == ["P3", "bug", "model:opus_5", "released"]
     assert edits(run) == [["gh", "issue", "edit", "5", "--repo", "own/cockpit", "--add-label", "P3", "--remove-label", "P2"]]
 
 
