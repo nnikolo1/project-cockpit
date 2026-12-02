@@ -11,6 +11,7 @@ exists already, so the clone and test checks are skipped (that tree was checked 
 what is deployed) and fetch, selftest and install are skipped; the switch, restart, health check and record run as for a new tag.
 """
 import logging
+import re
 
 try:  # the store is written in a parallel branch; tests replace these two names
     from ckp.store import lock, releases
@@ -165,3 +166,95 @@ def _run(project, tag, env, ad, data, step, installed=False):
     ad.record(project, tag, env, "success", "deployed")
     step("record", True, "success")
     return _result(True, data, None, False)
+
+
+# --- the deployment task (PC-177): a deployment is a task, its release is the owner's sanction ---
+
+TAG_RE = re.compile(r"\bv\d{4}\.\d{2}\.\d{2}-\d+\b")
+ENV_RE = re.compile(r"\benv(?:ironment)?\s*:\s*([A-Za-z0-9_.-]+)", re.IGNORECASE)
+TASK_ENVS = ("production",)   # the environments whose applied deploy needs a released deployment task (when the task store is live)
+
+
+def needs_task(env_name):
+    return env_name in TASK_ENVS
+
+
+def _text(task):
+    return f"{task.get('title') or ''}\n{task.get('description') or ''}"
+
+
+def task_tags(task):
+    """The distinct release tags the task's text names, in order of appearance."""
+    return list(dict.fromkeys(TAG_RE.findall(_text(task))))
+
+
+def task_env(task):
+    """The environment the task's text names (`environment: NAME` or `env: NAME`); production when it names none."""
+    m = ENV_RE.search(_text(task))
+    return m.group(1) if m else "production"
+
+
+def check_task(task, task_id, project, env_name, tag=None):
+    """None when `task` sanctions the deploy of `tag` (None: not known yet) of `project` to `env_name`, else the refusal as a
+    sentence. `task` is the store's record (`project_id`, `project`, `type`, `state`, `title`, `description`) or None."""
+    if task is None:
+        return f"no task {task_id}"
+    if task.get("type") != "deployment":
+        return f"{task_id} is of type {task.get('type')}, not deployment"
+    if task.get("state") != "released":
+        return f"{task_id} is {task.get('state')}, not released: its release is the owner's sanction of the deploy"
+    if project not in (task.get("project_id"), task.get("project")):
+        return f"{task_id} belongs to project {task.get('project') or task.get('project_id')}, not {project}"
+    if task_env(task) != env_name:
+        return f"{task_id} names the environment {task_env(task)}, not {env_name}"
+    tags = task_tags(task)
+    if len(tags) > 1:
+        return f"{task_id} names more than one tag: {', '.join(tags)}"
+    if tag is not None and tags and tags[0] != tag:
+        return f"{task_id} names the tag {tags[0]}, not {tag}: the tag in the task is the tag deployed"
+    return None
+
+
+def needed_task(project, env_name, tag):
+    """The sentence a dry run gives: which task an applied deploy needs."""
+    return (f"an applied deploy to {env_name} needs --task ID: a task of type deployment of project {project}, released, naming"
+            f" the environment {env_name} (or none: production) and the tag {tag} (or none: the tag is created)")
+
+
+def task_outcome(res):
+    """The state a deploy's end moves its task to: merged on success, failed on a failed or rolled-back deploy, None when the deploy
+    was refused or did not start (a dry run, a readiness or plan stop, a busy lock, an error before the core ran)."""
+    if res.get("dry_run", True):
+        return None
+    steps = [s.get("step") for s in ((res.get("data") or {}).get("steps") or [])]
+    if res.get("ok") and "record" in steps:
+        return "merged"
+    if "failed" in steps:
+        return "failed"
+    return None
+
+
+class WorkflowTaskStore:
+    """The task store over the workflow database (ckp.core.workflow), switched on at the cut-over when the database is the live
+    store: `task(task_id) -> dict | None`, `move(task_id, to_state, detail)`; the moves are the interactive session's (the IA's tool).
+    The transition table must allow released -> merged and released -> failed for that actor (not in this task: no DDL)."""
+
+    def __init__(self, conn, actor="interactive"):
+        self.conn, self.actor = conn, actor
+
+    def task(self, task_id):
+        from ckp.core import workflow
+        r = workflow.get_task(self.conn, task_id)
+        if not r["ok"]:
+            return None
+        t = dict(r["data"])
+        row = self.conn.execute("SELECT name FROM project WHERE id=?", (t["project_id"],)).fetchone()
+        t["project"] = row[0] if row else None
+        return t
+
+    def move(self, task_id, to_state, detail):
+        from ckp.core import workflow
+        r = workflow.move(self.conn, task_id, to_state, self.actor, detail)
+        if not r["ok"]:
+            raise RuntimeError(r["error"])
+        return r["data"]
