@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import cockpit as C
-from ckp.api import context as api_context
+from ckp.api import context as api_context, health as api_health
 import logic as L
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -44,16 +44,19 @@ V2 = """### docs/rules.md
 - Rule: Merging
 - Reason: skips the verification before a merge
 """
-# the check of the synthetic projects: writes the report with a fresh date, as PC-108's check does (an optional pause first)
-CHECK = ("import os, sys, time, pathlib; time.sleep(float(sys.argv[1])); f = pathlib.Path(os.environ['COMPLIANCE_REPORT']); f.parent.mkdir(parents=True, exist_ok=True); "
-         "f.write_text('# Compliance report\\n\\nChecked: %d\\n\\n## Violations\\nnone\\n' % time.time_ns())")
+# the check of the synthetic projects: writes the report with a fresh, unique date, as PC-108's check does; with a gate (a file path) it
+# first waits until the test creates that file, so the test, not a pause, decides how long the run lasts (PC-173)
+CHECK = ("import os, sys, time, uuid, pathlib; gate = sys.argv[1]\nwhile gate and not os.path.exists(gate): time.sleep(0.01)\n"
+         "f = pathlib.Path(os.environ['COMPLIANCE_REPORT']); f.parent.mkdir(parents=True, exist_ok=True); "
+         "f.write_text('# Compliance report\\n\\nChecked: %d %s\\n\\n## Violations\\nnone\\n' % (time.time_ns(), uuid.uuid4().hex))")
 
 
-def projects(tmp_path, pause="0"):
+def projects(tmp_path, gated=False):
     out = []
     for name in ("alpha", "beta"):
         (tmp_path / name).mkdir()
-        out.append(dict(name=name, repo="o/" + name, git=str(tmp_path / name), compliance=[sys.executable, "-c", CHECK, pause]))
+        gate = str(tmp_path / f"gate-{name}") if gated else ""
+        out.append(dict(name=name, repo="o/" + name, git=str(tmp_path / name), compliance=[sys.executable, "-c", CHECK, gate], gate=gate))
     return out
 
 
@@ -61,12 +64,20 @@ def projects(tmp_path, pause="0"):
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(api_context, "DATA_DIR", tmp_path / "data")
     monkeypatch.setitem(C.CFG, "steer", True)
-    def setup(pause="0"):
-        ps = projects(tmp_path, pause)
+    ps = []
+    def setup(gated=False):
+        ps[:] = projects(tmp_path, gated)
         C.register(ps, "alpha")
         return ps
     yield setup
+    for p in ps:   # never leave a gated check waiting
+        if p["gate"]:
+            pathlib.Path(p["gate"]).touch()
     C.register([], None)
+
+
+def open_gate(p):
+    pathlib.Path(p["gate"]).touch()
 
 
 def write_report(p, text):
@@ -75,11 +86,13 @@ def write_report(p, text):
     f.write_text(text)
 
 
-def wait_ended(p, s=10):
+def wait_ended(p, s=120):
+    """The view once the run has ended; `s` only guards against a hung check, no assertion depends on it."""
     end = time.time() + s
-    while C.compliance_of(p)["run"]["state"] == "running" and time.time() < end:
+    while (r := C.compliance_of(p))["run"]["state"] == "running":
+        assert time.time() < end, f"the check of {p['name']} still runs after {s} s"
         time.sleep(0.05)
-    return C.compliance_of(p)
+    return r
 
 
 def test_parse_reads_four_fields_and_the_date():
@@ -116,16 +129,19 @@ def test_tab_lists_violations_of_every_project_and_never_run(env):
 
 @pytest.mark.ui_action("server:compliance")
 def test_button_starts_the_command_shows_running_then_date_changes_on_a_second_run(env):
-    a, b = env(pause="0.6")
+    a, b = env(gated=True)   # each check waits for its gate: it runs until the test opens it
     code, body = C.do_act(dict(action="compliance", project="beta"))
     assert code == 200 and "beta" in body["msg"]
     assert C.compliance_of(b)["run"]["state"] == "running"
     assert C.do_act(dict(action="compliance", project="beta"))[0] == 400          # one run at a time per project
     assert C.do_act(dict(action="compliance", project="alpha"))[0] == 200         # another project may run at once
+    assert C.compliance_of(a)["run"]["state"] == C.compliance_of(b)["run"]["state"] == "running"
+    open_gate(b)
     first = wait_ended(b)
     assert first["run"]["state"] == "done" and first["report"]["checked"] and first["report"]["violations"] == []
-    wait_ended(a)
-    assert C.do_act(dict(action="compliance", project="beta"))[0] == 200
+    open_gate(a)
+    assert wait_ended(a)["run"]["state"] == "done"
+    assert C.do_act(dict(action="compliance", project="beta"))[0] == 200          # the gate stays open: the second run goes through
     second = wait_ended(b)
     assert second["run"]["state"] == "done" and second["report"]["checked"] != first["report"]["checked"]   # the new run replaced the report
     assert (pathlib.Path(b["git"]) / L.COMPLIANCE_REPORT).is_file() and sorted(pathlib.Path(b["git"]).rglob("*")) == [
@@ -139,6 +155,19 @@ def test_failed_and_interrupted_runs_are_shown(env):
     r = wait_ended(a)["run"]
     assert r["state"] == "failed" and r["exit"] == 3
     C._write_json(C.compliance_status_path(a), dict(state="running", pid=2 ** 22 + 12345, started=time.time()))
+    assert C.compliance_of(a)["run"]["state"] == "interrupted"
+
+
+def test_reaped_run_whose_end_is_not_yet_recorded_is_still_running(env):
+    """The waiter reaps the check before it records the end: in between, a run started here is running, not interrupted (PC-173)."""
+    a, _ = env()
+    dead = 2 ** 22 + 12345
+    C._write_json(C.compliance_status_path(a), dict(state="running", pid=dead, started=time.time()))
+    api_health._waiting.add(dead)
+    try:
+        assert C.compliance_of(a)["run"]["state"] == "running"
+    finally:
+        api_health._waiting.discard(dead)
     assert C.compliance_of(a)["run"]["state"] == "interrupted"
 
 
