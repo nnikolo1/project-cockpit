@@ -25,7 +25,7 @@ Rule applied (constitution, "A table needs a business case"): each table says wh
 | `job` | one row per Worker run: `job_id` (task, slash, attempt), `task_id`, `attempt`, `worker`, `model`, `started_at`, `ended_at`, `outcome`, `requests`, the four token counts, `detail` | F-1300 |
 | `quota_reading` | `id`, `at`, `source`, `window`, `percent`, `resets_at` | F-1302 |
 | `task_type` rows | `question` and `deployment` | F-1235, F-1377 |
-| levels | the model and the effort are recorded for the task (the request) and for the job (what ran); lookups, not CHECK constraints; the effort levels are those of Claude's API; the model names are the vendor's, not aliases; the table has "the full supported matrix" | F-1515 to F-1531, F-1546 |
+| levels | the model and the effort are recorded for the task (the request) and for the job (what ran); lookups, not CHECK constraints; the effort levels are those of Claude's API; the model names are the vendor's, not aliases; the table is called `model` and has "the full supported matrix" | F-1515 to F-1531, F-1546, F-1548 |
 | the policy table | the default model and effort per task type is part of the settings; effort is `xhigh` for all types for now | F-1525, F-1526 |
 | the model versions | recorded; the model lookup is refreshed on demand | F-1530, F-1531 |
 | no `analysis_type` | no decision or state depends on the type of an analysis | F-1544 |
@@ -44,9 +44,9 @@ Rule applied (constitution, "A table needs a business case"): each table says wh
 
 1. **`task.class`** (must or nice): nothing but the gate reads it. Keep, with a named reader, or drop?
 2. **`task_dependency.type = related`**: nothing reads it. Keep, with a named reader, or drop?
-3. **The shape of the model table** (the owner: "model_level shall have the full supported matrix"):
-   1. one table `model_level(model, effort)`, the supported pairs, with a pair-or-nothing request from the task and a composite foreign key from `task` and `job`; or
-   2. separate `model` and `effort_level` lookups plus a `model_effort` matrix, checked in the gate.
+3. **The shape of the model table** (the owner: the table is simply `model`, with "the full supported matrix", vendor names, no aliases). It lists which effort levels each vendor model supports. An illustration, not real data: *Opus 4.7: low, medium, high, xhigh, max; Opus 4.6: low, medium, high* (an older model lacks `xhigh`). Two ways to hold it:
+   1. **one table `model(name, effort, retired)`**, one row per supported pair, primary key (name, effort); `task` and `job` have columns `model` and `effort` with a composite foreign key to it (a task's request is both or neither; a job's are both); there is no separate `effort_level` lookup; or
+   2. **two lookups `model(name, retired)` and `effort(name)` plus a table `model_effort(model, effort)`** for the supported pairs; `task` and `job` have `model` and `effort` as separate foreign keys, and the gate checks that the pair is in `model_effort`; a request may then name an effort alone.
 4. **`task_type` rows**: the set as above, `doc` or `documentation`, and whether a `decision` type is needed.
 5. **The migration**: keep the chain 0001 to 0005 or replace it with one baseline migration until the first live database exists.
 
