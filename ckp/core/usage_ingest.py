@@ -7,6 +7,7 @@ readings as the Dispatcher, the jobs as the interactive actor's import of old ru
   fits none, a run launched again before an end, a run still open and a launch without its slot are listed and not written.
 - A usage line with a `job` key counts for that job; a line without one counts for the run of its slot whose window holds its time.
   `requests` counts the answered lines (a refused line has no tokens). The model is the one most of the job's lines name, else null.
+  A model id not yet in the table `model` is registered by the gate as the job is written (PC-195); the plan lists it.
 - A run with no usage line is written with zero counts only when the usage logs cover its window; otherwise it is listed as not covered.
 - Readings: `statusline` from the quota history, one per window of a line; `proxy` from the rate-limit headers of the usage lines, a row
   only when a window's percent (`round(100 * utilization)`, the persistence contract's units note) or reset changes.
@@ -235,6 +236,7 @@ def _ingest(conn, plog_texts, usage_texts, quota_texts, apply):
         "jobs_to_add": [{"job_id": j["job_id"], "worker": j["worker"], "outcome": j["outcome"], "model": j["model"],
                          **{k: j[k] for k in W.COUNTS}} for j in add],
         "jobs_present": present,
+        "models_to_register": sorted({j["model"] for j in add if j["model"]} - {m["id"] for m in _check(W.models(conn), "models")}),
         "orphans": orphans,
         "runs_without_usage": no_usage,
         "runs_not_covered_by_usage": uncovered,
