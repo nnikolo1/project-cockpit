@@ -2,13 +2,16 @@
 
 Thin and project-scoped over dispatcher.tasks. `project` is the project record `{"repo": "owner/name", "short": ..., ...}`; every
 GitHub call goes through the injected `run(args) -> stdout` (default: the real `gh`). `file_task` makes an embryo only; `release_task` adds the label `released` to a clear embryo (owner, 2026-11-28);
-`cancel_task` and `close_task` end a task for the interactive agent on the owner's instruction (owner, 2026-12-01); priority is not exposed here (it stays the owner's). Every function returns a Result `{ok, error, data}`.
+`cancel_task` and `close_task` end a task for the interactive agent on the owner's instruction (owner, 2026-12-01); priority is not exposed here (it stays the owner's).
+The model and effort levels a task requests (PC-193) are the labels `model-level:<L>` and `effort-level:<E>`, set at filing, at release or by
+`set_levels` while the task is not yet WIP; `level_labels` creates the eight labels a repository lacks. Every function returns a Result `{ok, error, data}`.
 """
 import logging
 import re
 
 import logic as L
 from ckp.adapters import github, run as _run
+from ckp.core import tasks_model as M
 from dispatcher import tasks as T
 
 log = logging.getLogger("ckp.tasks")
@@ -27,6 +30,11 @@ def _source(project, run):
     def no_git(args, cwd):
         raise RuntimeError("the task functions use no local git")
     return T.GitHubTasks(project["repo"], github.gh_of(run), no_git, project.get("repo_dir") or ".", short=short), short
+
+
+def task_id_of(project, number):
+    """`<short>-<number>`, the task id these functions take."""
+    return f"{project.get('short') or project['repo'].split('/')[1]}-{number}"
 
 
 def _view(t, short, with_text=False):
@@ -72,14 +80,40 @@ def get_task(project, task_id, *, run=_run):
         return _result(False, error=f"{type(e).__name__}: {e}")
 
 
-def file_task(project, title, body, labels=(), *, run=_run):
-    """File an embryo. Refused: an empty title, and any label that releases, cancels, ranks, dates or sets a state."""
+def missing_labels(project, wanted, *, run=_run):
+    """The labels of `wanted` the repository lacks (`gh issue create` and `edit` fail on them); no call when `wanted` is empty."""
+    if not wanted:
+        return []
+    have = github.label_names(project["repo"], run=run)
+    return [l for l in wanted if l not in have]
+
+
+def missing_error(project, missing):
+    name = project.get("name") or project.get("short") or project["repo"]
+    return (f"labels missing in {project['repo']}: {', '.join(missing)}; create them with "
+            f"`ckp task labels --project {name}{'' if project.get('name') else ' --repo ' + project['repo']} --apply`")
+
+
+def file_task(project, title, body, labels=(), *, model_level=None, effort_level=None, run=_run):
+    """File an embryo, with the levels it requests when given. Refused: an empty title, any label that releases, cancels, ranks, dates or
+    sets a state, a level label given as a label (the level options set them), an unknown level, and a level label the repository lacks."""
     try:
         if not title or not title.strip():
             return _result(False, error="a task needs a title")
         bad = [l for l in labels if _FORBIDDEN(l)]
         if bad:
             return _result(False, error=f"labels not allowed on a new task (the owner sets them): {', '.join(bad)}")
+        lv = [l for l in labels if M.is_level_label(l)]
+        if lv:
+            return _result(False, error=f"set the levels with the level options, not as labels: {', '.join(lv)}")
+        try:
+            add, _ = M.level_change("the new task", "embryo", [], model_level, effort_level)
+        except ValueError as e:
+            return _result(False, error=str(e))
+        missing = missing_labels(project, add, run=run)
+        if missing:
+            return _result(False, error=missing_error(project, missing))
+        labels = [*labels, *add]
         _, short = _source(project, run)
         # A task is filed by and through the Interactive Agent (owner, 2026-11-30): without an author label the Dispatcher counted it as the
         # owner's and released it at once (found 2026-12-01), so a task without one is the Interactive Agent's, released after 10 days.
@@ -94,10 +128,11 @@ def file_task(project, title, body, labels=(), *, run=_run):
         return _result(False, error=f"{type(e).__name__}: {e}")
 
 
-def release_task(project, task_id, apply=False, *, run=_run):
-    """Release an embryo for the interactive agent (owner, 2026-11-28): add the label `released`, nothing else (priority and deadline stay
-    the owner's). Refused unless the task is an embryo whose latest authority analysis is `clear`. A dry run unless `apply`; the result
-    holds the labels before and after."""
+def release_task(project, task_id, apply=False, *, model_level=None, effort_level=None, run=_run, store=None):
+    """Release an embryo for the interactive agent (owner, 2026-11-28): add the label `released` and, when given, set the levels the task
+    requests (priority and deadline stay the owner's). Refused unless the task is an embryo whose latest authority analysis is `clear`, and
+    for an unknown level or a missing level label. A dry run unless `apply`; the result holds the labels before and after. With a live
+    task `store` the levels go through the gate (see `set_levels`); the release itself stays on the hosting service until the cut-over."""
     try:
         src, short, tasks = _derived(project, run)
         number = int(src._number(task_id))
@@ -108,14 +143,111 @@ def release_task(project, task_id, apply=False, *, run=_run):
             return _result(False, error=f"{short}-{number} is {t['stage']}; only embryos can be released")
         if t.get("analysis") != "clear":
             return _result(False, error=f"{short}-{number}: authority analysis is {t.get('analysis') or 'not recorded'}; only a clear task can be released")
+        levels = None
+        if model_level is not None or effort_level is not None:
+            levels = set_levels(project, f"{short}-{number}", model_level, effort_level, apply, current=t, run=run, store=store)
+            if not levels["ok"]:
+                return levels
         before = sorted(t["labels"])
-        data = {"id": f"{short}-{number}", "before": before, "after": sorted({*before, "released"}), "applied": bool(apply)}
+        labelled = levels and store is None   # with a live store the levels are the gate's fields, not labels
+        after = sorted({*(levels["data"]["after"] if labelled else before), "released"})
+        data = {"id": f"{short}-{number}", "before": before, "after": after, "applied": bool(apply),
+                **({"levels": levels["data"]["levels"]} if levels else {})}
         if apply:
             github.add_label(project["repo"], number, "released", run=run)
         log.info("%s: release %s: labels %s -> %s", short, "applied" if apply else "dry run", before, data["after"])
         return _result(True, data)
     except Exception as e:  # noqa: BLE001
         log.exception("release_task failed")
+        return _result(False, error=f"{type(e).__name__}: {e}")
+
+
+def set_levels(project, task_id, model_level=None, effort_level=None, apply=False, *, current=None, run=_run, store=None):
+    """Set or clear the model and effort levels a task requests (PC-193): the labels `model-level:<L>` and `effort-level:<E>`, the previous
+    label of a level replaced, never kept next to the new one; None leaves a level as it is, 'none' (or '') clears it. The one function
+    `ckp task set`, `ckp task release` and the page call. Refused: no level given, an unknown value, a task that is WIP or later, and a level
+    label the repository lacks. `current` is the task as the caller holds it ({stage, labels}; the page's cached copy), else it is read.
+    A dry run unless `apply`; the result holds the labels before and after. With a live task `store` (the workflow database, switched on
+    at the cut-over) the levels go through the gate's `edit_task` instead (the fields `model_level` and `effort_level` of PC-191)."""
+    try:
+        if model_level is None and effort_level is None:
+            return _result(False, error="nothing to set: give a model level, an effort level or both")
+        if store is not None:
+            return _db_levels(store, task_id, model_level, effort_level, apply)
+        src, short = _source(project, run)
+        number = int(src._number(task_id))
+        t = current
+        if t is None:
+            _, _, tasks = _derived(project, run)
+            t = next((t for t in tasks if t["number"] == number), None)
+            if t is None:
+                return _result(False, error=f"no task {task_id} in {project['repo']}")
+        key = f"{short}-{number}"
+        try:
+            add, remove = M.level_change(key, t["stage"], t["labels"], model_level, effort_level)
+        except ValueError as e:
+            return _result(False, error=str(e))
+        missing = missing_labels(project, add, run=run)
+        if missing:
+            return _result(False, error=missing_error(project, missing))
+        before = sorted(t["labels"])
+        after = sorted((set(before) - set(remove)) | set(add))
+        data = {"id": key, "before": before, "after": after, "levels": M.levels_of(after), "applied": bool(apply)}
+        if apply and (add or remove):
+            github.edit_labels(project["repo"], number, add, remove, run=run)
+        log.info("%s: levels %s: labels %s -> %s", key, "applied" if apply else "dry run", before, after)
+        return _result(True, data)
+    except Exception as e:  # noqa: BLE001
+        log.exception("set_levels failed")
+        return _result(False, error=f"{type(e).__name__}: {e}")
+
+
+def _db_levels(store, task_id, model_level, effort_level, apply):
+    """The database path of `set_levels`: the task's state from the gate, the levels through the gate's `edit_task` (None clears)."""
+    from ckp.core import workflow as W
+    got = W.get_task(store.conn, task_id)
+    if not got["ok"]:
+        return got
+    t = got["data"]
+    want = {"model": model_level, "effort": effort_level}
+    labels = [f"{k}-level:{t[k + '_level']}" for k in M.LEVELS if t.get(k + "_level")]
+    try:
+        M.level_change(task_id, t["state"], labels, model_level, effort_level)
+    except ValueError as e:
+        return _result(False, error=str(e))
+    fields = {f"{k}_level": (None if v in M.CLEAR else v) for k, v in want.items() if v is not None}
+    before = {k: t.get(k + "_level") for k in M.LEVELS}
+    after = dict(before, **{k[:-6]: v for k, v in fields.items()})
+    if apply:
+        r = W.edit_task(store.conn, task_id, store.actor, **fields)
+        if not r["ok"]:
+            return r
+    log.info("%s: levels %s in the database: %s -> %s", task_id, "applied" if apply else "dry run", before, after)
+    return _result(True, {"id": task_id, "before": before, "after": after, "levels": after, "applied": bool(apply)})
+
+
+def level_labels(project, apply=False, *, run=_run):
+    """`ckp task labels` (PC-193): the level labels (the eight the owner proposed, nothing else) the project's repository lacks; with
+    `apply` exactly those are created. Logged before and after."""
+    try:
+        before = github.label_names(project["repo"], run=run)
+        missing = [l for l in M.LEVEL_LABELS if l not in before]
+        log.info("%s: level labels missing before: %s", project["repo"], missing or "none")
+        created = []
+        if apply:
+            for name in missing:
+                k, v = name.split("-level:")
+                github.create_label(project["repo"], name, f"the {k} level a task requests for its Worker: {v}", run=run)
+                created.append(name)
+            after = github.label_names(project["repo"], run=run)
+            still = [l for l in M.LEVEL_LABELS if l not in after]
+            log.info("%s: level labels missing after: %s", project["repo"], still or "none")
+            if still:
+                return _result(False, {"repo": project["repo"], "missing": missing, "created": created, "applied": True},
+                               f"labels still missing in {project['repo']} after creating them: {', '.join(still)}")
+        return _result(True, {"repo": project["repo"], "missing": missing, "created": created, "applied": bool(apply)})
+    except Exception as e:  # noqa: BLE001
+        log.exception("level_labels failed")
         return _result(False, error=f"{type(e).__name__}: {e}")
 
 

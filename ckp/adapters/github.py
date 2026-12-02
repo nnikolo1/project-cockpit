@@ -93,6 +93,24 @@ def add_label(repo, number, label, *, run=_run):
     log.info("label %s added to %s#%s", label, repo, number)
 
 
+def edit_labels(repo, number, add=(), remove=(), *, run=_run):
+    """`gh issue edit` adding and removing labels of issue `number` in one call."""
+    run(["gh", "issue", "edit", str(number), "--repo", repo, *[x for l in add for x in ("--add-label", l)],
+         *[x for l in remove for x in ("--remove-label", l)]])
+    log.info("labels of %s#%s: added %s, removed %s", repo, number, list(add), list(remove))
+
+
+def label_names(repo, *, run=_run):
+    """`gh label list`: the names of the repository's labels."""
+    return {l["name"] for l in json.loads(run(["gh", "label", "list", "--repo", repo, "--json", "name", "--limit", "1000"]) or "[]")}
+
+
+def create_label(repo, name, description="", *, run=_run):
+    """`gh label create`: one new label in the repository."""
+    run(["gh", "label", "create", name, "--repo", repo, "--description", description])
+    log.info("label %s created in %s", name, repo)
+
+
 def close_issue(repo, number, reason, *, run=_run):
     """`gh issue close`: close issue `number` with `reason` ("completed" or "not planned")."""
     run(["gh", "issue", "close", str(number), "--repo", repo, "--reason", reason])

@@ -9,6 +9,8 @@
     ckp watch [--project P ...]                     (a desktop notification for each missing heartbeat or failed or stale backup)
 
     ckp task list|show|file|comment|release --project P [--repo OWNER/NAME --short S] ...   (file makes embryos only)
+    ckp task file|release|set ... [--model-level cheap|standard|strong|none] [--effort-level low|medium|high|xhigh|max|none]   (PC-193)
+    ckp task labels --project P [--apply]           (the eight level labels the repository lacks; --apply creates exactly those)
     ckp task export-legacy --project P [--repo OWNER/NAME --short S] [--out FILE]   (the existing tasks as JSON records; read-only)
     ckp task import --project P --db FILE [--repo OWNER/NAME --short S] [--by owner|interactive]
                     [--default-type T --default-class C --default-priority N] [--apply]   (PC-182: a plan unless --apply)
@@ -462,16 +464,42 @@ def cmd_task_show(a, run=None):
     return _task_cmd(a, core_tasks.get_task, a.id, run=run)
 
 
+def _levels(a):
+    return {"model_level": a.model_level, "effort_level": a.effort_level}
+
+
 def cmd_task_file(a, run=None):
-    return _task_cmd(a, core_tasks.file_task, a.title, a.body, a.label, run=run)
+    proj = _task_project(a)
+    if proj is None:
+        return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
+    return _out(core_tasks.file_task(proj, a.title, a.body, a.label, **_levels(a), **({"run": run} if run else {})))
 
 
 def cmd_task_comment(a, run=None):
     return _task_cmd(a, core_tasks.comment, a.id, a.text, run=run)
 
 
+def _level_cmd(a, fn, *args, run=None, **kw):
+    """A task command that may set the levels: through the task store when it is live (TASK_STORE, the cut-over), else the labels."""
+    proj = _task_project(a)
+    if proj is None:
+        return _out({"ok": False, "error": f"unknown project {a.project!r}: register it or give --repo OWNER/NAME", "data": None})
+    kw = dict(kw, **_levels(a), **({"run": run} if run else {}), **({"store": TASK_STORE} if TASK_STORE is not None else {}))
+    return _out(fn(proj, *args, **kw))
+
+
 def cmd_task_release(a, run=None):
-    return _task_cmd(a, core_tasks.release_task, a.id, a.apply, run=run)
+    return _level_cmd(a, core_tasks.release_task, a.id, a.apply, run=run)
+
+
+def cmd_task_set(a, run=None):
+    """PC-193: set or clear the model and effort levels of a task that is not yet WIP (a dry run unless --apply)."""
+    return _level_cmd(a, core_tasks.set_levels, a.id, apply=a.apply, run=run)
+
+
+def cmd_task_labels(a, run=None):
+    """PC-193: the level labels the project's repository lacks; with --apply, create exactly those."""
+    return _task_cmd(a, core_tasks.level_labels, a.apply, run=run)
 
 
 def cmd_task_cancel(a, run=None):
@@ -511,8 +539,16 @@ def cmd_task_import(a, run=None, now=None):
     return _out(legacy_import.run_import(proj, a.db, apply=a.apply, by=a.by, defaults=defaults, now=now, run=run))
 
 
+def level_options(p):
+    """--model-level and --effort-level (PC-193); `none` clears a level."""
+    from ckp.core.tasks_model import LEVELS
+    p.add_argument("--model-level", choices=(*LEVELS["model"], "none"), help="the model level the task requests (none clears it)")
+    p.add_argument("--effort-level", choices=(*LEVELS["effort"], "none"), help="the effort level the task requests (none clears it)")
+
+
 def _add_task_parsers(sub):
-    t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, cancel, close").add_subparsers(dest="sub", required=True)
+    t = sub.add_parser("task", help="the tasks of a project: list, show, file (an embryo), comment, release, set (the levels), labels, "
+                       "cancel, close").add_subparsers(dest="sub", required=True)
 
     def common(p):
         p.add_argument("--project", required=True)
@@ -531,17 +567,29 @@ def _add_task_parsers(sub):
     p.add_argument("--title", required=True)
     p.add_argument("--body", default="")
     p.add_argument("--label", action="append", default=[])
+    level_options(p)
     p.set_defaults(func=cmd_task_file)
     p = t.add_parser("comment")
     common(p)
     p.add_argument("id")
     p.add_argument("--text", required=True)
     p.set_defaults(func=cmd_task_comment)
-    p = t.add_parser("release", help="release a clear embryo (a dry run unless --apply)")
+    p = t.add_parser("release", help="release a clear embryo, with its levels when given (a dry run unless --apply)")
     common(p)
     p.add_argument("id")
     p.add_argument("--apply", action="store_true")
+    level_options(p)
     p.set_defaults(func=cmd_task_release)
+    p = t.add_parser("set", help="set or clear the model and effort levels of a task not yet WIP (a dry run unless --apply)")
+    common(p)
+    p.add_argument("id")
+    p.add_argument("--apply", action="store_true")
+    level_options(p)
+    p.set_defaults(func=cmd_task_set)
+    p = t.add_parser("labels", help="the eight level labels the repository lacks; --apply creates exactly those (a dry run unless --apply)")
+    common(p)
+    p.add_argument("--apply", action="store_true")
+    p.set_defaults(func=cmd_task_labels)
     for name, fn, text in (("cancel", cmd_task_cancel, "cancel a task and close its issue as not planned (a dry run unless --apply)"),
                            ("close", cmd_task_close, "close the issue of a merged task as completed (a dry run unless --apply)")):
         p = t.add_parser(name, help=text)

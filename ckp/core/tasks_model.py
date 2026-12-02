@@ -32,6 +32,42 @@ def is_protected(name):
     return name in PROTECTED or bool(DUE.match(name))
 
 
+# The levels a task requests for its Worker (PC-193; owner, 2026-12-02): the labels `model-level:<L>` and `effort-level:<E>`, one of each at most.
+LEVELS = {"model": ("cheap", "standard", "strong"), "effort": ("low", "medium", "high", "xhigh", "max")}
+LEVEL_LABELS = tuple(f"{k}-level:{v}" for k, vs in LEVELS.items() for v in vs)   # the eight labels the owner proposed
+LEVEL_STAGES = ("embryo", "released")   # a task's levels change only before it is WIP
+CLEAR = ("", "none")   # a level given as one of these is cleared
+
+
+def is_level_label(name):
+    return any(name.startswith(f"{k}-level:") for k in LEVELS)
+
+
+def levels_of(labels):
+    """The task's own requested levels: {"model": value or None, "effort": value or None}."""
+    return {k: next((l.split(":", 1)[1] for l in labels if l.startswith(f"{k}-level:")), None) for k in LEVELS}
+
+
+def level_change(key, stage, labels, model=None, effort=None):
+    """-> (labels to add, labels to remove) that give the task `key` in `stage` with `labels` the levels asked for: None leaves a level as it
+    is, '' or 'none' clears it; the previous label of a level is replaced, never kept next to the new one. ValueError for an unknown
+    value or a task that has started."""
+    want = {"model": model, "effort": effort}
+    for k, v in want.items():
+        if v is not None and v not in CLEAR and v not in LEVELS[k]:
+            raise ValueError(f"unknown {k} level {v!r}; one of {', '.join(LEVELS[k])} (or none to clear)")
+    if stage not in LEVEL_STAGES:
+        raise ValueError(f"{key} is {stage}; its levels can be set only while it is {' or '.join(LEVEL_STAGES)} (not yet WIP)")
+    add, remove = [], []
+    for k, v in want.items():
+        if v is None:
+            continue
+        new = None if v in CLEAR else f"{k}-level:{v}"
+        remove += [l for l in labels if l.startswith(f"{k}-level:") and l != new]
+        add += [new] if new and new not in labels else []
+    return add, remove
+
+
 def split_title(title, number):
     """'[AB-05] text' -> ('AB-05', 'text'); anything else -> ('#<number>', title)."""
     m = KEY.match(title)
@@ -272,7 +308,7 @@ def derive(issues, events, project, manager, mods, grow):
             status=p.get("status", ""), finding=is_finding(i["labels"]), filed_by=parse_filed_by(body), created=i["created_at"], closed=i.get("closed_at"), author=i.get("author"),
             text=text, kept=kept, edited=i.get("edited"), analysis=analysis_state(i.get("comments")),
             desc=body.split("**Evidence**")[0].strip()[:700], evidence=[dict(text=t, url=u) for t, u in LINK.findall(body)][:6],
-            labels=i["labels"], running=is_running(stage(i, eff)), flags=[f"unauthorised: {n} set by {a}" for n, a in sorted(bad.items())], bad=sorted(bad)))
+            labels=i["labels"], levels=levels_of(eff), running=is_running(stage(i, eff)), flags=[f"unauthorised: {n} set by {a}" for n, a in sorted(bad.items())], bad=sorted(bad)))
     with_parents(mods)
     for m in mods:
         m["short"] = pnames.get(m["id"]) or short_name(m["name"])

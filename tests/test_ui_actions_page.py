@@ -190,11 +190,35 @@ def test_card_settings_form_reads_the_thresholds_as_numbers():
 @pytest.mark.ui_action("form:new", "form:new/refused")
 def test_new_task_form_opens_the_filed_task_or_keeps_the_form():
     steps = ("UI.drawer={mode:'new'};D.tasks.push(__t(9,'embryo',{title:'Do it'}));"
-             "await __submit('new',null,{title:'Do it',desc:'why',module:'alpha',type:'bug',cls:'must',parent:''});")
-    ok, no = posted(steps, body(action="new", title="Do it", desc="why", module="alpha", type="bug", cls="must", parent=""),
+             "await __submit('new',null,{title:'Do it',desc:'why',module:'alpha',type:'bug',cls:'must',parent:'',model:'cheap'});")
+    ok, no = posted(steps, body(action="new", title="Do it", desc="why", module="alpha", type="bug", cls="must", parent="", model="cheap", effort=""),
                     "a title, a known type and must/nice are required")
     assert ok["drawer"] == dict(mode="task", key="#9") and ok["route"] == "backlog"
     assert no["drawer"] == dict(mode="new")
+
+
+@pytest.mark.ui_action("form:levels", "form:levels/refused")
+def test_levels_form_posts_both_levels():
+    posted("await __submit('levels','#2',{model:'strong',effort:'none'});", body(action="levels", n=2, model="strong", effort="none"),
+           "#2 is wip; its levels can be set only while it is embryo or released (not yet WIP)")
+
+
+def test_levels_are_shown_with_the_tasks_own_request_marked_and_the_refusal_once_started():
+    own = run("return [lvHtml(__t(1,'embryo',{levels:{model:'strong',effort:null}}),'model'),lvHtml(__t(1,'embryo',{levels:{}}),'effort')];")
+    assert "<b>strong</b>" in own[0] and "this task’s request" in own[0] and "the Dispatcher’s default" in own[1]
+    form = run("return levelsForm(__t(2,'released',{levels:{model:'cheap',effort:null}}));")
+    assert 'data-form="levels" data-k="#2"' in form and "<option selected>cheap</option>" in form and '<option value="none">' in form
+    for stage in ("wip", "unmerged", "merged"):
+        out = run("return levelsForm(__t(3,'%s'));" % stage)
+        assert "has started" in out and "data-form" not in out
+
+
+def test_the_page_levels_are_the_models():
+    """The page's level values are those of ckp/core/tasks_model.py (the server checks them; the page only offers them)."""
+    import re
+    from ckp.core import tasks_model as M
+    m = re.search(r"const LEVELS=\{model:\[([^\]]*)\],effort:\[([^\]]*)\]\};", PAGE)
+    assert m and [re.findall(r"'([^']+)'", g) for g in m.groups()] == [list(M.LEVELS["model"]), list(M.LEVELS["effort"])]
 
 
 @pytest.mark.ui_action("form:edit", "form:edit/refused")
