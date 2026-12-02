@@ -21,6 +21,10 @@ TASK_ID = re.compile(r"^(?P<short>[A-Za-z0-9][A-Za-z0-9._-]*)-(?P<number>\d+)$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
 
+class Refused(ValueError):
+    """A move the task store refuses (PC-197: the gate's refusal, ckp/queue/tasks_db.py); a ValueError like GitHubTasks' own refusals."""
+
+
 @dataclass
 class Task:
     id: str
@@ -36,6 +40,9 @@ class Task:
     filed_by: str = None
     project: str = None                   # the repository short name (docs/contracts/queue-interfaces.md, "The project key")
     type: str = None                      # PC-187: the task's type (label `type:<t>`), which the relay's fetch policy reads
+    model_level: str = None               # PC-197: the levels the task requests (database tasks only; None: the policy default)
+    effort_level: str = None
+    store: str = "github"                 # PC-197: the task store it came from (setting task_store): github or database
     def __post_init__(self):
         if self.project is None:
             self.project = project_of(self.id)
@@ -75,7 +82,25 @@ def _rank_inputs(task, by_key, unblocks):
     return dict(deadline=deadline, blocked=L.is_blocked(task, by_key), unblocks=unblocks.get(task["key"], 0))
 
 
-class GitHubTasks:
+class Branches:
+    """The branch and bundle logic every task source shares (3e, PC-98); needs `git`, `repo_dir` and `_number(task_id)`."""
+
+    def _has_branch(self, task_id):
+        try:
+            return bool(self.git(["rev-parse", "--verify", "--quiet", f"refs/heads/worker/{task_id}"], self.repo_dir).strip())
+        except Exception:
+            return False
+
+    def fetch_branch(self, task_id, bundle_path, branch):
+        """Fetch the Worker's bundle into the task repository as `worker/<task-id>` (3e); no push, no pull request."""
+        self._number(task_id)
+        if not BRANCH.match(branch):
+            raise ValueError(f"unusable branch name {branch!r}")
+        self.git(["fetch", str(bundle_path), f"+refs/heads/{branch}:refs/heads/worker/{task_id}"], self.repo_dir)
+        log.info("%s: fetched %s from %s as worker/%s", task_id, branch, bundle_path, task_id)
+
+
+class GitHubTasks(Branches):
     def __init__(self, repo, gh, git, repo_dir, manager=None, short=None, now=None):
         """repo: `owner/name`; repo_dir: the task repository's clone on the host; manager: the login whose protected labels count
         (the cockpit's rule; default the repository owner); short: the repository short name in task ids (default: the repository name)."""
@@ -171,20 +196,6 @@ class GitHubTasks:
                 done.append((tid, f"wip with no Worker -> {state}"))
         return done
 
-    def _has_branch(self, task_id):
-        try:
-            return bool(self.git(["rev-parse", "--verify", "--quiet", f"refs/heads/worker/{task_id}"], self.repo_dir).strip())
-        except Exception:
-            return False
-
-    def fetch_branch(self, task_id, bundle_path, branch):
-        """Fetch the Worker's bundle into the task repository as `worker/<task-id>` (3e); no push, no pull request."""
-        self._number(task_id)
-        if not BRANCH.match(branch):
-            raise ValueError(f"unusable branch name {branch!r}")
-        self.git(["fetch", str(bundle_path), f"+refs/heads/{branch}:refs/heads/worker/{task_id}"], self.repo_dir)
-        log.info("%s: fetched %s from %s as worker/%s", task_id, branch, bundle_path, task_id)
-
 
 def _rank_key(t):
     """The Dispatcher's ranking rule (core.rank_key): priority, deadline, what it unblocks, must before nice."""
@@ -193,15 +204,21 @@ def _rank_key(t):
 
 class ProjectsTasks:
     """One task source over several projects: one GitHubTasks per listed project, calls routed by `project_of(task_id)`. Only the listed
-    projects are ever touched. Same methods and signatures as GitHubTasks, so the Dispatcher takes either."""
+    projects are ever touched. Same methods and signatures as GitHubTasks, so the Dispatcher takes either. With `db` (PC-197) each project's
+    source is GitHubTasks or DatabaseTasks as its setting task_store says, read at each call (ckp/queue/tasks_db.py, ChosenTasks)."""
 
-    def __init__(self, projects, gh, git, first=(), manager=None, now=None):
-        """projects: list of {"short", "repo": "owner/name", "repo_dir"}; first: short names served before all others, in that order."""
+    def __init__(self, projects, gh, git, first=(), manager=None, now=None, db=None, config=None):
+        """projects: list of {"short", "repo": "owner/name", "repo_dir"}; first: short names served before all others, in that order;
+        db: the workflow database file (None: every project on GitHub, the behaviour before PC-197); config: the settings folder."""
         self.sources = {}
         for p in projects:
             if p["short"] in self.sources:
                 raise ValueError(f"project {p['short']!r} is listed twice")
-            self.sources[p["short"]] = GitHubTasks(p["repo"], gh, git, p["repo_dir"], manager=manager, short=p["short"], now=now)
+            src = GitHubTasks(p["repo"], gh, git, p["repo_dir"], manager=manager, short=p["short"], now=now)
+            if db is not None:
+                from ckp.queue import tasks_db   # it imports this module
+                src = tasks_db.ChosenTasks(src, p["short"], p["repo"], git, p["repo_dir"], db, config=config, now=now)
+            self.sources[p["short"]] = src
         unknown = [f for f in first if f not in self.sources]
         if unknown:
             raise ValueError(f"`first` names projects that are not listed: {unknown}")

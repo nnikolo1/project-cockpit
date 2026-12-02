@@ -70,6 +70,10 @@ SETTINGS = (
     _s("fetch_policy", "proxy", "str", "allowlist", "fetch policy",
        "allowlist: the Workers read only the package hosts; open_for_research: a Worker on a task of type research reads any https host "
        "(read-only), every other task keeps the allowlist", choices=("allowlist", "open_for_research")),
+    # --- the cut-over (PC-197, ADR 0023): where a project's tasks live; read per project at each use, github when the database is missing ---
+    _s("task_store", "tasks", "str", "github", "task store",
+       "github: the project's tasks are GitHub issues; database: they are in the workflow database (ADR 0023) and never read from GitHub",
+       choices=("github", "database"), override=("project",)),
     # --- an environment (today <home>/env/<project>.json, ckp/store/env.py) ---
     _s("port", "environment", "int", 8795, "port", "the port the viewer of this environment listens on", scope="environment", restart=True,
        minimum=1024, maximum=65535),

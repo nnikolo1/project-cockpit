@@ -135,6 +135,8 @@
   {"path": "ckp/queue/quota.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/quota.py (refactoring slice 2); dispatcher/quota.py is now a shim"},
   {"path": "ckp/queue/runtime.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/runtime.py (refactoring slice 2); dispatcher/runtime.py is now a shim"},
   {"path": "ckp/queue/tasks.py", "module": "taskqueue/dispatcher", "basis": "moved from dispatcher/tasks.py (refactoring slice 2); dispatcher/tasks.py is now a shim"},
+  {"path": "ckp/queue/tasks_db.py", "module": "taskqueue/dispatcher", "basis": "the Dispatcher's task source over the gate and the per-project choice by the setting task_store (PC-197, cut-over 1, ADR 0023); its test is tests/dispatcher/test_tasks_db.py"},
+  {"path": "tests/dispatcher/test_tasks_db.py", "module": "taskqueue/dispatcher", "basis": "tests of ckp/queue/tasks_db.py: parity with GitHubTasks, the moves, the deployment refusal, a mixed run, the factory and the fallback (PC-197)"},
   {"path": "ckp/queue/proxy_restart.py", "module": "taskqueue/dispatcher", "basis": "the restart of the host proxy while no Worker runs, behind `ckp queue proxy restart` (PC-174); its test is tests/dispatcher/test_proxy_restart.py"},
   {"path": "tests/dispatcher/test_proxy_restart.py", "module": "taskqueue/dispatcher", "basis": "tests of ckp/queue/proxy_restart.py and its command (PC-174)"},
   {"path": "ckp/queue/image_rebuild.py", "module": "taskqueue/dispatcher", "basis": "the rebuild of the Workers' images and the container's restart on them while no Worker runs, behind `ckp queue image rebuild` (PC-189); its test is tests/dispatcher/test_image_rebuild.py"},

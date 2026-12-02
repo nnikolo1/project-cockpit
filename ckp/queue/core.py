@@ -267,7 +267,10 @@ class Dispatcher:
         tid = w["task_id"]
         tail = getattr(self.runtime, "worker_output_tail", lambda t, **kw: "")(tid, **self._kw(w))
         log.warning("task %s requeued: %s%s", tid, reason, f" | Worker output: {tail}" if tail else "")   # the folder goes; its output stays here
-        self.tasks.requeue(tid)
+        try:
+            self.tasks.requeue(tid)
+        except ValueError as e:   # the store refused (a final state; PC-197: the gate's refusal): the Worker is still let go
+            log.error("task %s could not be requeued: %s", tid, e)
         getattr(self.runtime, "discard_task", lambda t, **k: None)(tid, **self._kw(w))
         self.plog.event(tid, w["folder"], "refused", reason)
         st["workers"].pop(user, None)
@@ -404,6 +407,11 @@ class Dispatcher:
         project = task.project if self.projects else None
         kw = {"project": project} if self.projects else {}
         repo_dir = self.projects[project] if self.projects else self.repo_dir   # the bundle is made from the task's own project's clone
+        if getattr(task, "store", "github") == "database":   # PC-197: the gate's move to wip is the start; its refusal skips the start
+            try:
+                self.tasks.set_state(task.id, "wip")
+            except ValueError as e:
+                raise Skip(f"start of {task.id} refused: {e}")
         try:
             if not self.runtime.egress_blocked(user):
                 raise Skip(f"egress check failed for {user}")
@@ -706,19 +714,26 @@ def make_git(tool, timeout):
     return lambda args, cwd: _run([tool, *args], cwd, timeout)
 
 
-def build_tasks(s, repo, repo_dir, gh, git):
+def build_tasks(s, repo, repo_dir, gh, git, db=None, config=None):
     """The task source and the project table: ProjectsTasks over the projects of the settings when more than one is listed; else the one
-    project of the command line through GitHubTasks (today's path). -> (tasks, {short: clone} or None, tuple of the `first` projects)."""
+    project of the command line through GitHubTasks (today's path). With `db` (PC-197) each project's source is chosen by its setting
+    task_store at each call (tasks_db.ChosenTasks); github when the file does not exist.
+    -> (tasks, {short: clone} or None, tuple of the `first` projects)."""
     from dispatcher import tasks as T
     listed = s.get("projects") or []
     if len(listed) > 1:
         first = tuple(p["short"] for p in listed if p.get("first"))
         log.info("one queue for %d projects: %s", len(listed), ", ".join(p["short"] for p in listed))
-        return (T.ProjectsTasks([{k: p[k] for k in ("short", "repo", "repo_dir")} for p in listed], gh, git, first=first),
+        store = dict(db=db, config=config) if db is not None else {}   # without a database: exactly the call before PC-197
+        return (T.ProjectsTasks([{k: p[k] for k in ("short", "repo", "repo_dir")} for p in listed], gh, git, first=first, **store),
                 {p["short"]: p["repo_dir"] for p in listed}, first)
     if len(listed) == 1:
         repo, repo_dir = listed[0]["repo"], listed[0]["repo_dir"]
-    return T.GitHubTasks(repo, gh, git, repo_dir), None, ()
+    src = T.GitHubTasks(repo, gh, git, repo_dir)
+    if db is not None:
+        from ckp.queue import tasks_db
+        src = tasks_db.ChosenTasks(src, src.short, repo, git, repo_dir, db, config=config)
+    return src, None, ()
 
 
 def main(argv=None):
@@ -741,6 +756,8 @@ def main(argv=None):
     ap.add_argument("--gh", default="gh", help="the GitHub CLI")
     ap.add_argument("--git", default="git", help="git")
     ap.add_argument("--call-timeout", type=int, default=60, help="seconds a gh or git call may take")
+    ap.add_argument("--db", help="PC-197: the workflow database; a project whose setting task_store is database is served from it (no file: GitHub)")
+    ap.add_argument("--config", help="PC-197: the settings folder task_store is read from (default: the Cockpit's configuration folder)")
     a = ap.parse_args(argv)
     if a.data_root:
         from dispatcher import launchd
@@ -776,7 +793,8 @@ def main(argv=None):
         heartbeat_parts=lambda: host_readings(a.area, runtime),
         resources=lambda: resource_readings(runtime),
         refusal=lambda user, since: read_refusal(a.usage_file, user, since))
-    tasks, projects, first = build_tasks(s, a.repo, a.repo_dir, make_gh(a.gh, a.call_timeout), make_git(a.git, a.call_timeout))
+    tasks, projects, first = build_tasks(s, a.repo, a.repo_dir, make_gh(a.gh, a.call_timeout), make_git(a.git, a.call_timeout),
+                                         db=a.db and os.path.expanduser(a.db), config=a.config)
     project_of = None
     if projects:
         from dispatcher.tasks import project_of   # PC-67 adapter; not imported on the single-project path
