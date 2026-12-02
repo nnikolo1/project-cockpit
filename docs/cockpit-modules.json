@@ -82,6 +82,7 @@
   {"path": "tests/ckp/core/test_core_workflow_deployment.py", "module": "persistence/database", "basis": "tests of the gate's pending-deployment rule: no start while a deployment is released, pending_deployments, blocked_by_deployment (PC-176)"},
   {"path": "ckp/core/usage_ingest.py", "module": "persistence/database", "basis": "`ckp usage ingest`: the Workers' runs and the quota readings from the raw logs into the job and quota_reading tables through the gate (PC-183, ADR 0025)"},
   {"path": "tests/ckp/core/test_usage_ingest.py", "module": "persistence/database", "basis": "tests of ckp/core/usage_ingest.py and `ckp usage ingest` (PC-183)"},
+  {"path": "tests/ckp/core/test_usage_ingest_ids.py", "module": "persistence/database", "basis": "tests of the usage ingest's id mapping: the logs' legacy task ids to the database's by the project registry (PC-209)"},
   {"path": "ckp/core/cutover.py", "module": "persistence/database", "basis": "`ckp cutover`: plan, rehearsal, freeze, import, verification, switch of task_store, rollback and the scheduled run (PC-200, ADR 0023)"},
   {"path": "tests/ckp/core/test_cutover.py", "module": "persistence/database", "basis": "tests of ckp/core/cutover.py, `ckp cutover` and its one-shot job (PC-200)"},
   {"path": "ckp/adapters/cutover.py", "module": "persistence/database", "basis": "the live adapter of `ckp cutover` (PC-200): registry, legacy read, task_store setting, the Dispatcher's switch, probes"},

@@ -16,6 +16,11 @@ readings as the Dispatcher, the jobs as the interactive actor.
 - Readings: `statusline` from the quota history, one per window of a line; `proxy` from the rate-limit headers of the usage lines, a row
   only when a window's percent (`round(100 * utilization)`, the persistence contract's units note) or reset changes.
 - Keys: a job by its job_id, a reading by (source, window, time); a second run adds nothing. A task missing from the database is an orphan.
+- Ids (PC-209): the logs written before the cut-over name a task by its project's name, the legacy folder (`project-cockpit-50`); a run
+  id `<name>-<n>/<attempt>` and a usage line's `job` key become `<short>-<n>/<attempt>` by the project registry ({name: short});
+  the database's own form passes unchanged. The attempt stays the log's (the Dispatcher counts the launches of the id it logs). An
+  orphan of a prefix the registry does not know (neither a name nor a short) is counted under that prefix; two runs that become the
+  same id (a task that ran under both) are listed, the later one not written.
 """
 import bisect
 import collections
@@ -25,6 +30,7 @@ import logging
 import re
 
 from ckp.core import workflow as W
+from ckp.store import registry
 
 log = logging.getLogger("ckp.usage_ingest")
 
@@ -86,9 +92,34 @@ def _lines(texts, key):
     return out, ranges
 
 
-def runs(plog):
-    """The runs of the processing log's records [(time, rec)]: (ended runs, listed runs); a listed run carries `why`."""
-    open_, count, ended, listed = {}, collections.Counter(), [], []
+def registered():
+    """{name: short} of the project registry (`ckp project list`); a record without both is left out."""
+    return {r["name"]: r["short"] for r in registry.load() if isinstance(r.get("name"), str) and isinstance(r.get("short"), str)
+            and r["short"]}
+
+
+def _split(task):
+    """(prefix, number) of a task id `<prefix>-<n>`, or (the id, None)."""
+    m = re.fullmatch(r"(.+)-(\d+)", task)
+    return (m[1], m[2]) if m else (task, None)
+
+
+def task_id(task, names):
+    """The database's id of a log's task id: `<name>-<n>` of a registered project becomes `<short>-<n>`; any other passes unchanged."""
+    prefix, n = _split(task)
+    return f"{names[prefix]}-{n}" if n and prefix in names and prefix not in names.values() else task
+
+
+def job_id(job, names):
+    """A run id or a usage line's `job` key `<task>/<attempt>` with its task mapped as by task_id."""
+    task, sep, attempt = job.rpartition("/")
+    return f"{task_id(task, names)}/{attempt}" if sep else job
+
+
+def runs(plog, names=None):
+    """The runs of the processing log's records [(time, rec)]: (ended runs, listed runs); a listed run carries `why`. With `names`
+    ({name: short}) a run's task and job ids are the database's (task_id)."""
+    open_, count, ended, listed, ids = {}, collections.Counter(), [], [], set()
     for t, rec in plog:
         task, state = rec.get("task"), rec.get("state")
         if not isinstance(task, str) or task == "-" or not isinstance(state, str) or state == "wip":
@@ -97,8 +128,9 @@ def runs(plog):
             if task in open_:
                 listed.append(dict(open_.pop(task), why="launched again before an end"))
             count[task] += 1
-            open_[task] = {"task_id": task, "attempt": count[task], "job_id": f"{task}/{count[task]}", "worker": rec.get("worker"),
-                           "start": t, **{k: _level(rec.get(k)) for k in LEVELS}}
+            tid = task_id(task, names or {})
+            open_[task] = {"task_id": tid, "log_id": task, "attempt": count[task], "job_id": f"{tid}/{count[task]}",
+                           "worker": rec.get("worker"), "start": t, **{k: _level(rec.get(k)) for k in LEVELS}}
             continue
         run = open_.pop(task, None)
         if run is None:
@@ -109,7 +141,10 @@ def runs(plog):
             listed.append(dict(run, why=f"unknown end {state!r}"))
         elif not isinstance(run["worker"], str) or not run["worker"]:
             listed.append(dict(run, why="no Worker slot in the launch entry"))
+        elif run["job_id"] in ids:
+            listed.append(dict(run, why="the same job id as an earlier run (the task ran under two ids)"))
         else:
+            ids.add(run["job_id"])
             ended.append(run)
     listed += [dict(r, why="still open (no end yet)") for r in open_.values()]
     return ended, listed
@@ -132,12 +167,12 @@ def _sums(lines):
     return c
 
 
-def attribute(ended, usage):
-    """{job_id: [usage records]}: by the line's `job` key, else by its slot and the run's window."""
+def attribute(ended, usage, names=None):
+    """{job_id: [usage records]}: by the line's `job` key (mapped as job_id), else by its slot and the run's window."""
     by_job, slots = collections.defaultdict(list), collections.defaultdict(list)
     for t, rec in usage:
         if isinstance(rec.get("job"), str) and rec["job"]:
-            by_job[rec["job"]].append(rec)
+            by_job[job_id(rec["job"], names or {})].append(rec)
         else:
             slots[rec.get("worker")].append((t, rec))
     out = {}
@@ -192,24 +227,27 @@ def _check(r, what):
     return r["data"]
 
 
-def ingest(conn, plog_texts, usage_texts, quota_texts, apply=False):
-    """The plan (and with `apply` the writes) for the given logs, each a list of (name, text or None). -> Result {ok, error, data}."""
+def ingest(conn, plog_texts, usage_texts, quota_texts, apply=False, names=None):
+    """The plan (and with `apply` the writes) for the given logs, each a list of (name, text or None); `names`: {name: short} of the
+    projects (default: the registry's). -> Result {ok, error, data}."""
     try:
-        return {"ok": True, "error": None, "data": _ingest(conn, plog_texts, usage_texts, quota_texts, apply)}
+        names = registered() if names is None else names
+        return {"ok": True, "error": None, "data": _ingest(conn, plog_texts, usage_texts, quota_texts, apply, names)}
     except RuntimeError as e:
         log.error("usage ingest stopped: %s", e)
         return {"ok": False, "error": str(e), "data": None}
 
 
-def _ingest(conn, plog_texts, usage_texts, quota_texts, apply):
+def _ingest(conn, plog_texts, usage_texts, quota_texts, apply, names):
     plog, r_plog = _lines(plog_texts, "time")
     usage, r_usage = _lines(usage_texts, "ts")
     quota, r_quota = _lines(quota_texts, "ts")
-    ended, listed = runs(plog)
-    lines = attribute(ended, usage)
+    ended, listed = runs(plog, names)
+    lines = attribute(ended, usage, names)
     first, last = (usage[0][0], usage[-1][0]) if usage else (None, None)
 
     have, orphans, add, present, no_usage, uncovered = {}, [], [], [], [], []
+    unknown = collections.Counter()   # the orphans of a prefix the registry does not know, by prefix
     for run in ended:
         tid = run["task_id"]
         if tid not in have:
@@ -217,6 +255,9 @@ def _ingest(conn, plog_texts, usage_texts, quota_texts, apply):
             have[tid] = {j["job_id"] for j in r["data"]} if r["ok"] else None
         if have[tid] is None:
             orphans.append(run["job_id"])
+            prefix = _split(tid)[0]
+            if prefix not in names and prefix not in names.values():
+                unknown[prefix] += 1
             continue
         if run["job_id"] in have[tid]:
             present.append(run["job_id"])
@@ -247,6 +288,7 @@ def _ingest(conn, plog_texts, usage_texts, quota_texts, apply):
     plan = {
         "applied": bool(apply),
         "runs_found": len(ended) + len(listed),
+        "runs_mapped": sum(r["task_id"] != r["log_id"] for r in ended + listed),
         "jobs_to_add": [{"job_id": j["job_id"], "worker": j["worker"], "outcome": j["outcome"], "model": j["model"],
                          "effort_level": j["effort_level"], "imported": _imported(j), **{k: j[k] for k in W.COUNTS}} for j in add],
         "jobs_with_levels": sum(not _imported(j) for j in add),
@@ -255,6 +297,7 @@ def _ingest(conn, plog_texts, usage_texts, quota_texts, apply):
         "jobs_present": present,
         "models_to_register": sorted({j["model"] for j in add if j["model"]} - {m["name"] for m in _check(W.models(conn), "models")}),
         "orphans": orphans,
+        "orphan_prefixes": dict(unknown),
         "runs_without_usage": no_usage,
         "runs_not_covered_by_usage": uncovered,
         "runs_not_written": [{"job_id": r["job_id"], "why": r["why"], **({"event": r["event"]} if "event" in r else {}),
