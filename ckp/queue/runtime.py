@@ -24,6 +24,7 @@ log = logging.getLogger("dispatcher.runtime")
 CALL_TIMEOUT = 60        # seconds for any single call to the container tool (3p)
 START_TIMEOUT = 300      # first start of the container can pull/unpack the image
 BUILD_TIMEOUT = 1800
+CLAUDE_IN_IMAGE = "/usr/local/bin/claude"   # where dispatcher/image/Containerfile puts the agent's binary
 TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 INSTRUCTION = (  # 4r
     "Read {inbox}/task.md. Work in your own clone ({clone}). Write {outbox}/started first. "
@@ -214,6 +215,49 @@ class Runtime:
         if rc:
             raise ContainerError(f"project image build failed: {out[-500:]}")
         return tag
+
+    # --- the image's rebuild (PC-189, ckp/queue/image_rebuild.py) --------------------------------------
+    def image_id(self, ref):
+        """The digest of the image `ref`, or None when there is no such image; raises when the tool's answer has none."""
+        rc, out = self.call("image", "inspect", ref)
+        if rc:
+            return None
+        m = re.search(r'"digest"\s*:\s*"([^"]+)"', out)
+        if not m:
+            raise ContainerError(f"image inspect of {ref} gave no digest: {out[:200]}")
+        return m.group(1)
+
+    def tag_image(self, source, target):
+        rc, out = self.call("image", "tag", source, target)
+        if rc:
+            raise ContainerError(f"image tag {source} -> {target} failed: {out[-300:]}")
+
+    def remove_container(self):
+        """Stop and delete the Workers' container; the Dispatcher's next firing creates it from `cfg.image` (3k)."""
+        self.call("stop", self.cfg.name, timeout=START_TIMEOUT)  # a container that is stopped already answers with an error: the delete decides
+        rc, out = self.call("delete", self.cfg.name)
+        if rc:
+            raise ContainerError(f"container delete failed: {out[-300:]}")
+
+    def copy_claude_out(self, folder):
+        """Copy the image's agent binary (CLAUDE_IN_IMAGE) to `folder`/claude, a host folder directly inside the area, and return its
+        `--version` output, run where it was copied: from the running container with `exec`, else from `cfg.image` with a throwaway
+        container without network. Never downloads."""
+        if os.path.dirname(os.path.abspath(folder)) != os.path.abspath(self.cfg.area):
+            raise ValueError(f"{folder} is not directly inside the area {self.cfg.area}")
+        if self.state() == "running":
+            guest = f"/area/{os.path.basename(folder)}"
+            steps = [("exec", self.cfg.name, "cp", CLAUDE_IN_IMAGE, f"{guest}/claude"), ("exec", self.cfg.name, f"{guest}/claude", "--version")]
+        else:
+            base = ("run", "--rm", "--network", "none", "-v", f"{folder}:/out", self.cfg.image)
+            steps = [base + ("cp", CLAUDE_IN_IMAGE, "/out/claude"), base + ("/out/claude", "--version")]
+        for args in steps:
+            rc, out = self.call(*args, timeout=START_TIMEOUT)
+            if rc:
+                raise ContainerError(f"`container {' '.join(args[:2])} ... {' '.join(args[-2:])}` failed: {out[-300:]}")
+        if not out.strip():
+            raise ContainerError("the copied binary printed no version")
+        return out.strip()
 
     # --- egress check (4s) -------------------------------------------------------------------------------
     def egress_blocked(self, user, host="1.1.1.1", port=443):

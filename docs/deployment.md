@@ -67,7 +67,7 @@ Done by the one command (0, order 5). By hand: write the LaunchAgent (macOS) or 
 ### 5. Install the daily upkeep job and the Dispatcher
 
 - **Daily upkeep job, planned: PC-91 (with PC-92).** Until then its steps run by hand, per project, in this order: `tools/code_snapshot_refresh.py`, `tools/cardmeta_collect.py`, `tools/module_map_upkeep.py`, `tools/metadata_gaps.py`, `tools/policy_harness.py --all --file-tasks`, `tools/compliance_check.py --all --file-findings`, `tools/ci_main.py --repo OWNER/NAME --file-task`, `tools/project_backup.py` (each in the README).
-- **The Workers' image (by hand)**: copy the `claude` binary to the root of a build context that holds this repository's layout, then `container build --dns 1.1.1.1 -t cockpit-worker:latest -f dispatcher/image/Containerfile CONTEXT`. Expected: the build ends with the image tag; `container image list` shows `cockpit-worker`.
+- **The Workers' image (by hand)**: copy the `claude` binary to the root of a build context that holds this repository's layout, then `container build --dns 1.1.1.1 -t cockpit-worker:latest -f dispatcher/image/Containerfile CONTEXT`. Expected: the build ends with the image tag; `container image list` shows `cockpit-worker`. This first build is by hand; every later one is `ckp queue image rebuild` (a dry run first, then `--apply --by owner|interactive`), which takes the binary from the running container or the image, keeps the old images as `:previous` (`--rollback` returns to them) and recreates the container while no Worker runs (PC-189).
 - **The Dispatcher and the quota collector**: `python3 -m dispatcher.launchd render --project widgets --repo acme/widgets --repo-dir ~/src/widgets --token-file TOKENFILE` prints the paths of the two property lists and the two `launchctl bootstrap gui/$(id -u) FILE` commands; run those **by hand**, quota collector first. Expected: `launchctl print gui/$(id -u)/com.project-cockpit.dispatcher.widgets` shows the job; the Settings page shows the Dispatcher's values (it is on by default; switch it off there to install without starting Workers).
 
 ### 5a. Migrating to the one Task Queue (PC-67)
@@ -149,7 +149,7 @@ Checks the prerequisites of step 1 (Python, git, `gh` and its login, the model c
 
 ### 8. Upgrade and uninstall
 
-- **Upgrade**: `git -C ~/src/project-cockpit pull --ff-only` updates development only; production is upgraded by `ckp deploy` (section 5b), which restarts the viewer; reload the Dispatcher's two jobs when their arguments changed; rebuild the image when `dispatcher/image/` or `dispatcher/relay.py` changed. Nothing to migrate.
+- **Upgrade**: `git -C ~/src/project-cockpit pull --ff-only` updates development only; production is upgraded by `ckp deploy` (section 5b), which restarts the viewer; reload the Dispatcher's two jobs when their arguments changed; rebuild the image with `ckp queue image rebuild` (section 5, "The Workers' image") when `dispatcher/image/` or `dispatcher/relay.py` changed. Nothing to migrate.
 - **Uninstall**: `launchctl bootout gui/$(id -u)/com.project-cockpit.dispatcher.widgets` and `.../com.project-cockpit.quota.widgets`, stop the viewer (section 5), `container stop cockpit-workers` and `container delete cockpit-workers`, delete the property lists, the unit, the project's entry in the projects file and `~/.local/share/project-cockpit/widgets`. Nothing was written to GitHub except by your own actions, the Workers' pull requests and the kit labels.
 
 ## 1. What runs where

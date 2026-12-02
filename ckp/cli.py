@@ -13,12 +13,13 @@
     ckp task import --project P --db FILE [--repo OWNER/NAME --short S] [--by owner|interactive]
                     [--default-type T --default-class C --default-priority N] [--apply]   (PC-182: a plan unless --apply)
     ckp queue proxy restart --token-file F [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-174)
+    ckp queue image rebuild [--rollback] [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-189)
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
     ckp jobs apply quota|token-inputs [--apply] [--cockpit-dir D --python P --projects-file F --action-log F]   (PC-175)
     ckp usage ingest --db F [--data-root DIR] [--plog F ...] [--usage F ...] [--quota F ...] [--apply]   (PC-183)
 
 `jobs apply` renders one job from the settings and, with `--apply`, installs and reloads it (ckp/settings/jobs.py); without, a dry run.
-`deploy` and `queue proxy restart` are dry runs unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
+`deploy`, `queue proxy restart` and `queue image rebuild` are dry runs unless `--apply` is given; a rollback is a deploy of an installed (older) tag, `--rollback` names the previous one;
 every applied deploy writes a line to the deploy log (<home>/deploy-log.jsonl) and pings the heartbeat job `deploy-<project>`. A new tag is
 published as a GitHub Release with the archive of the tagged tree; `--from-release` installs from that asset instead of the clone.
 Exit status: 0 ok, 1 the result is not ok, 2 usage (`heartbeat run`: the command's own exit status).
@@ -329,6 +330,45 @@ def _queue_parser(sub):
     p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction, e.g. F-1387")
     p.add_argument("--action-log", help="the action log the restart is written to (default: as for `ckp settings set`)")
     p.set_defaults(func=cmd_queue_proxy_restart)
+    im = q.add_parser("image", help="the Workers' image").add_subparsers(dest="action", required=True)
+    p = im.add_parser("rebuild", help="rebuild the Workers' images from this code and bring the container up on them while no Worker runs "
+                      "(a dry run unless --apply); --rollback goes back to the previous images")
+    p.add_argument("--rollback", action="store_true", help="point the `:latest` tags back at the `:previous` images instead")
+    p.add_argument("--repo-dir", help="the repository whose layout is built (default: this command's own code, the deployed release)")
+    p.add_argument("--data-root", help="the queue's data root (default: the Dispatcher's, see ckp/store/layout.py)")
+    p.add_argument("--state", help="the Dispatcher's state file (default: in the data root)")
+    p.add_argument("--area", help="the Workers' area (default: in the data root)")
+    p.add_argument("--container-tool", default="container")
+    p.add_argument("--container-name", default="cockpit-workers")
+    p.add_argument("--image", default="cockpit-worker:latest")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--by", choices=("owner", "interactive"), help="required with --apply")
+    p.add_argument("--ref", help="with --by interactive: the F-number of the owner's instruction, e.g. F-1387")
+    p.add_argument("--action-log", help="the action log the rebuild is written to (default: as for `ckp settings set`)")
+    p.set_defaults(func=cmd_queue_image_rebuild)
+
+
+# --- ckp queue image rebuild (PC-189): ckp/queue/image_rebuild ---
+def cmd_queue_image_rebuild(a, rt=None):
+    from ckp.queue import image_rebuild, proxy_restart, runtime
+    from ckp.settings import service
+    root = layout.queue(a.data_root or layout.QUEUE_ROOT)
+    state = a.state or str(root["state"])
+    if rt is None:
+        rt = runtime.Runtime(runtime.Config(area=a.area or str(root["area"]), socket=str(root["socket"]), container=a.container_tool,
+                                            name=a.container_name, image=a.image))
+    action_log = a.action_log
+    if a.apply and not action_log:
+        try:
+            action_log = service.default_action_log("global", None)
+        except Exception as e:  # noqa: BLE001 - no project to log under: the function refuses
+            log.warning("no default action log: %s", e)
+    kw = dict(by=a.by, ref=a.ref, apply=a.apply, action_log=action_log)
+    read_state = lambda: proxy_restart.read_state(state)  # noqa: E731 - strict: a missing state refuses
+    if a.rollback:
+        return _out(image_rebuild.rollback(rt, read_state, **kw))
+    repo = a.repo_dir or str(pathlib.Path(__file__).resolve().parents[1])
+    return _out(image_rebuild.rebuild(rt, read_state, repo, **kw))
 
 
 def cmd_jobs_apply(a, adapter=None):
