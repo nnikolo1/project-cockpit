@@ -4,7 +4,7 @@ Short records of why the cockpit is the way it is. One decision per file, one sc
 
 | No. | Title | Status |
 |---|---|---|
-| [0001](0001-github-is-the-store-and-identity-provider.md) | GitHub is the store and the identity provider | accepted |
+| [0001](0001-github-is-the-store-and-identity-provider.md) | GitHub is the store and the identity provider | accepted; superseded in part by 0023 (task state) |
 | [0002](0002-opinionated-subset-of-github-semantics.md) | An opinionated subset of GitHub semantics | accepted |
 | [0003](0003-protected-attributes-are-labels.md) | Protected attributes are labels, trusted by their actor | accepted |
 | [0004](0004-read-mostly-app-with-opt-in-steering.md) | Read-mostly app, opt-in steering, local by default | accepted |

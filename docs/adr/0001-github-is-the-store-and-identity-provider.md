@@ -1,6 +1,6 @@
 # 0001. GitHub is the store and the identity provider
 
-Status: accepted
+Status: accepted; superseded in part by [0023](0023-workflow-state-in-a-database.md) (owner, 2026-12-02): the task state moves to the Cockpit's database; GitHub stays the identity provider and the home of the code, pull requests and tags
 Date: 2026-11-17
 
 ## Context

@@ -1,6 +1,6 @@
 # Project cockpit
 
-A pocket-size Swiss Army knife for agent-assisted software development, in a nutshell and opinionated: a light-weight viewer over GitHub for agent-assisted projects, with a small element of continuous integration and delivery and of an artefact store for the projects it serves ([ADR 0021](docs/adr/0021-ci-cd-and-artefact-store.md)). **Not** yet another project management system: no accounts, and the state of tasks stays in GitHub; what it generates (card data, code snapshots, reports, archives) are plain files in a known place with their age and version.
+A pocket-size Swiss Army knife for agent-assisted software development, in a nutshell and opinionated: a light-weight tool for agent-assisted projects that owns their task state in a database ([ADR 0023](docs/adr/0023-workflow-state-in-a-database.md)) and shows it with the code, pull requests and tags that GitHub holds, with a small element of continuous integration and delivery and of an artefact store for the projects it serves ([ADR 0021](docs/adr/0021-ci-cd-and-artefact-store.md)). **Not** yet another project management system: no accounts, and the state of tasks lives in the Cockpit's own database, GitHub holds code, pull requests and tags; what it generates (card data, code snapshots, reports, archives) are plain files in a known place with their age and version.
 
 ![cockpit](docs/screens/cockpit.png)
 
