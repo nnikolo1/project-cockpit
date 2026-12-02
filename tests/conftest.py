@@ -27,6 +27,13 @@ def _private_data_dir(tmp_path, monkeypatch):
         monkeypatch.setattr(api_context, "QUEUE_ROOT", tmp_path / "queue-root")   # not migrated unless a test makes it so (PC-67)
 
 
+@pytest.fixture(autouse=True)
+def _private_launch_agents(tmp_path, monkeypatch):
+    """No test reads the owner's installed jobs (PC-190: the default action log follows the viewer job's projects file)."""
+    from ckp.adapters.launchctl import Launchctl
+    monkeypatch.setattr(Launchctl, "agents_dir", lambda self: tmp_path / "LaunchAgents")
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "ui_action(*ids): the UI actions a test exercises (server:x, page:x, form:x; /refused: its refusal); "
                                        "tools/ui_actions.py reads them, tests/test_ui_actions.py fails for an action no test names")

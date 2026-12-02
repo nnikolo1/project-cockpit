@@ -190,10 +190,12 @@ def started_at(pid):
 
 
 def health(runtime):
-    """PC-188: the proxy's /health through the relay inside the container; None when the container does not run."""
-    if runtime.state() != "running":
+    """PC-188: the proxy's /health through the relay inside the container; None when the container does not run. PC-190: the container
+    is found by `Runtime.running`, the probe the image rebuild uses too (its name, else the one running container of the Workers' image)."""
+    cid = runtime.running()
+    if cid is None:
         return None
-    return runtime.relay_get("/health")
+    return runtime.relay_get("/health", container=cid)
 
 
 def real_probes(sock, token_file, usage_file, state_file, image_workers, runtime, relay_path, host=None):
