@@ -8,6 +8,7 @@ import pytest
 
 from ckp import cli
 from ckp.core import legacy_import as LI
+from ckp.core import legacy_tasks as LT
 from ckp.core import workflow as W
 from ckp.store import taskdb
 from tests.ckp.core.test_legacy_tasks import NODES, T1, T2, T3, Run, ev, node
@@ -70,8 +71,11 @@ def test_dry_run_changes_nothing_and_shows_the_plan(db, tmp_path):
     assert r["ok"] and r["data"]["applied"] is False
     assert db.read_bytes() == before and sorted(p.name for p in tmp_path.iterdir()) == files
     c = r["data"]["counts"]
-    assert c["tasks"] == 15 and c["blocked_by"] == 2 and c["parents"] == 1 and c["to_write"] == 15
-    assert c["by_state"] == {"embryo": 8, "released": 1, "wip": 1, "unmerged": 1, "failed": 1, "merged": 2, "cancelled": 1}
+    assert c["tasks"] == 12 and c["blocked_by"] == 2 and c["parents"] == 1 and c["to_write"] == 12   # the open set
+    assert c["by_state"] == {"embryo": 8, "released": 1, "wip": 1, "unmerged": 1, "failed": 1}           # no merged, no cancelled
+    assert c["closed_left_out"] == 3 and r["data"]["left_out"] == "3 closed task(s) of PC left out: only the open tasks are migrated"
+    assert {t["task_id"] for t in r["data"]["tasks"]}.isdisjoint({"PC-5", "PC-6", "PC-12"})
+    assert r["data"]["closed_links_dropped"] == []
     assert r["data"]["project"] == "PC" and r["data"]["add_project"] is True
     assert "not analysed" in r["data"]["analysis"]
     assert r["data"]["defaults_needed"] == ["type", "class", "priority"]
@@ -79,7 +83,7 @@ def test_dry_run_changes_nothing_and_shows_the_plan(db, tmp_path):
 
 def test_dry_run_on_a_missing_database_creates_nothing(tmp_path):
     r = imp(tmp_path / "none.db")
-    assert r["ok"] and r["data"]["counts"]["to_write"] == 15 and list(tmp_path.iterdir()) == []
+    assert r["ok"] and r["data"]["counts"]["to_write"] == 12 and list(tmp_path.iterdir()) == []
 
 
 def test_every_guessed_mapping_is_one_line(db):
@@ -117,6 +121,54 @@ def test_a_task_lacking_type_class_or_priority_blocks_apply_until_the_defaults_a
     assert task(db, "PC-8")["type"] == "question" and task(db, "PC-15")["type"] == "documentation"
 
 
+CLOSED_LINKS = [node(2, ["released", "merged"], [ev("released", T1), ev("merged", T3)], state="CLOSED", reason="COMPLETED", closed=T3),
+                node(3, ["released"], [ev("released", T1)]),
+                node(4, ["cancelled"], [ev("cancelled", T2)], state="CLOSED", reason="NOT_PLANNED", closed=T2),
+                node(9, parent=2), node(10, blockers=(2, 3, 4)), node(11, parent=3, blockers=(98,))]
+
+
+def test_closed_blockers_and_parents_are_dropped_and_listed_one_line_each(db):
+    p = imp(db, CLOSED_LINKS, defaults={})["data"]
+    assert p["closed_links_dropped"] == [
+        "PC-9: parent #2 is closed; the task is imported without a parent",
+        "PC-10: blocker #2 is closed; the link is dropped, the task is no longer blocked by it",
+        "PC-10: blocker #4 is closed; the link is dropped, the task is no longer blocked by it"]
+    t = {x["task_id"]: x for x in p["tasks"]}
+    assert set(t) == {"PC-3", "PC-9", "PC-10", "PC-11"}
+    assert t["PC-9"]["parent"] is None and t["PC-10"]["blocked_by"] == ["PC-3"]
+    assert t["PC-11"]["parent"] == "PC-3" and t["PC-11"]["blocked_by"] == []
+    assert "PC-11: blocked_by #98 is not a task of PC; the link is dropped" in p["guesses"]          # not closed: a guess as before
+    assert not any("#2" in g or "#4" in g for g in p["guesses"])
+    assert p["counts"]["closed_left_out"] == 2 and p["left_out"].startswith("2 closed task(s) of PC")
+
+
+def test_closed_links_are_not_written_and_the_open_task_is_not_blocked(db):
+    r = imp(db, CLOSED_LINKS, apply=True)
+    assert r["ok"], r["error"]
+    assert r["data"]["refused"] == [] and r["data"]["differences"] == []
+    assert task(db, "PC-9")["parent_id"] is None and task(db, "PC-11")["parent_id"] == "PC-3"
+    deps = task(db, "PC-10")["dependencies"]
+    assert {(d["task1_id"], d["task2_id"], d["type"]) for d in deps} == {("PC-3", "PC-10", "blocks")}
+    with sqlite3.connect(db) as c:
+        assert c.execute("SELECT count(*) FROM task WHERE task_id IN ('PC-2', 'PC-4')").fetchone()[0] == 0
+    second = imp(db, CLOSED_LINKS, apply=True)
+    assert second["ok"] and second["data"]["counts"]["to_write"] == 0 and second["data"]["present"] == ["PC-3", "PC-9", "PC-10", "PC-11"]
+
+
+def test_the_plan_of_the_open_records_alone_is_the_same(db):
+    records = LT.read_legacy(PROJECT, run=Run(CLOSED_LINKS), open_only=False)
+    c = conn_of(db)
+    try:
+        every = LI.plan(records, PROJECT, c, defaults=DEFAULTS, now=NOW)
+        only_open = LI.plan(LT.read_legacy(PROJECT, run=Run(CLOSED_LINKS)), PROJECT, c, defaults=DEFAULTS, now=NOW)
+    finally:
+        c.close()
+    assert only_open["tasks"] == every["tasks"] and only_open["counts"]["by_state"] == every["counts"]["by_state"]
+    assert only_open["counts"]["closed_left_out"] == 0       # given only the open set, it cannot know of the closed ones
+    # without the closed set a link to a closed task is not a task of PC: dropped as well, as a guess
+    assert "PC-9: parent #2 is not a task of PC; the link is dropped" in only_open["guesses"]
+
+
 # --- apply
 
 def test_old_and_young_embryos_and_questions_get_the_right_creation(db):
@@ -145,18 +197,24 @@ def test_release_aged_after_the_import_two_days_later_never_a_question(db):
 
 
 def test_history_records_and_reconstructions(db):
-    assert imp(db, apply=True)["ok"]
-    h = [(e["from_state"], e["to_state"], e["actor"], e["at"], "reconstructed" in e["detail"]) for e in history(db, "PC-5")]
-    assert h == [(None, None, None, "2026-11-05T08:00:00Z", False),
+    # the merged and cancelled cases as open issues (closed ones are not imported): the history mapping is the same
+    nodes = ALL + [node(16, ["released", "merged"], [ev("released", T1), ev("merged", T3)], closed=T3),
+                   node(17, ["cancelled"], [ev("cancelled", T2)]), node(18, ["released", "unmerged"], closed=T3)]
+    r = imp(db, nodes, apply=True)
+    assert r["ok"], r["error"]
+    h = [(e["from_state"], e["to_state"], e["actor"], e["at"], "reconstructed" in e["detail"]) for e in history(db, "PC-16")]
+    assert h == [(None, None, None, "2026-11-16T08:00:00Z", False),
                  ("embryo", "released", "interactive", T1, False),
                  ("released", "wip", None, T3, True),
                  ("wip", "unmerged", None, T3, True),
                  ("unmerged", "merged", "interactive", T3, False)]
-    h = [(e["to_state"], "reconstructed" in e["detail"]) for e in history(db, "PC-12")]
-    assert h == [(None, False), ("released", True), ("wip", True), ("unmerged", True), ("merged", True)]
+    h = [(e["to_state"], "reconstructed" in e["detail"]) for e in history(db, "PC-18")]
+    assert h == [(None, False), ("released", True), ("wip", True), ("unmerged", True)]
     h = [(e["to_state"], e["at"], "reconstructed" in e["detail"]) for e in history(db, "PC-7")]
     assert h == [(None, "2026-11-07T08:00:00Z", False), ("released", T1, False), ("wip", T2, True), ("failed", T2, False)]
-    assert [e["to_state"] for e in history(db, "PC-6")] == [None, "cancelled"]
+    assert [e["to_state"] for e in history(db, "PC-17")] == [None, "cancelled"]
+    for closed in ("PC-5", "PC-6", "PC-12"):
+        assert history(db, closed) is None                               # never written
 
 
 def test_numbers_fields_dependencies_and_parents(db):
@@ -181,8 +239,20 @@ def test_a_second_run_changes_nothing(db):
     assert imp(db, apply=True)["ok"]
     before = dump(db)
     r = imp(db, apply=True)
-    assert r["ok"] and r["data"]["counts"]["to_write"] == 0 and len(r["data"]["present"]) == 15 and r["data"]["clashes"] == []
+    assert r["ok"] and r["data"]["counts"]["to_write"] == 0 and len(r["data"]["present"]) == 12 and r["data"]["clashes"] == []
+    assert r["data"]["counts"]["closed_left_out"] == 3 and r["data"]["differences"] == []
     assert dump(db) == before
+
+
+def test_a_task_closed_since_the_first_run_is_left_alone_by_the_second(db):
+    nodes = [node(2, ["released"], [ev("released", T1)]), node(3)]
+    assert imp(db, nodes, apply=True)["ok"]
+    before = dump(db)
+    nodes[1] = node(3, ["cancelled"], [ev("cancelled", T2)], state="CLOSED", reason="NOT_PLANNED", closed=T2)
+    r = imp(db, nodes, apply=True)
+    assert r["data"]["present"] == ["PC-2"] and r["data"]["counts"]["closed_left_out"] == 1 and dump(db) == before
+    # the database still holds the earlier open PC-3 (embryo); the verification against the open set names it
+    assert not r["ok"] and r["data"]["differences"] == ["embryo: legacy 0, database 1"]
 
 
 def test_a_different_task_with_the_same_id_aborts_before_writing(db, tmp_path):
