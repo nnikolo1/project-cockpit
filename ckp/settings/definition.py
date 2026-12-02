@@ -49,6 +49,10 @@ SETTINGS = (
     # --- the quota collector, the heartbeat of the status-line snapshot (owner, 2026-12-01: every 30 seconds was too often) ---
     _s("quota_interval_minutes", "quota", "int", 3, "quota reading interval",
        "minutes between two readings of the quota collector; a change re-renders and reloads its job", minimum=1, ui_maximum=60, restart=True, unit="minutes"),
+    # --- the jobs (owner, 2026-12-02: the 6-hour refresh of the token inputs becomes hourly, a setting, F-1388) ---
+    _s("token_inputs_interval_minutes", "jobs", "int", 60, "token inputs refresh interval",
+       "minutes between two refreshes of the token inputs (transcript usage, statistics cache); a change re-renders and reloads its job",
+       minimum=5, ui_maximum=1440, restart=True, unit="minutes"),
     # --- the raw logs (owner, 2026-12-01: they rotate monthly and are purged; the distilled facts live in the database) ---
     _s("log_retention_days", "logs", "int", 90, "raw log retention",
        "days a raw log file (the processing log, the usage lines) is kept before it is purged; the files rotate monthly", minimum=7,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Refreshes the token-usage inputs nothing else refreshes, for every project of the projects file (PC-156): the transcript usage and the
-statistics-cache backfill. The scheduled job `token-inputs` (dispatcher.launchd, every 6 hours) runs it, so both stay within the 24 hours of
+statistics-cache backfill. The scheduled job `token-inputs` (dispatcher.launchd, every `token_inputs_interval_minutes`, default 60) runs it, so both stay within the 24 hours of
 the standing policy on project metadata. The Workers' proxy usage, the quota readings and the processing log are written by the queue.
 
     python3 tools/token_inputs_refresh.py [--projects-file F] [--data-dir D] [--transcripts-dir ~/.claude/projects]

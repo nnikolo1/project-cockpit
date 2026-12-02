@@ -313,6 +313,10 @@
    "target": "ckp project show",
    "basis": "already on the new structure"
   },
+  "command:ckp jobs apply": {
+   "target": "ckp jobs apply",
+   "basis": "already on the new structure"
+  },
   "command:ckp settings check": {
    "target": "ckp settings check",
    "basis": "already on the new structure"
