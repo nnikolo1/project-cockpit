@@ -293,7 +293,9 @@ def test_launch_command(tmp_path):
     assert cmd[-3:-1] == ["claude", "-p"]
     assert "CLAUDE_CONFIG_DIR=/home/worker1/.claude" in line
     assert "ANTHROPIC_BASE_URL=http://127.0.0.1:8089" in line
-    assert "PIP_INDEX_URL=http://127.0.0.1:8089/pkg/pypi.org/simple/" in line    # PC-160: pip reads through the package relay
+    # PC-160, PC-187: pip and fetch read through the package relay, naming their slot by its dummy token
+    assert f"PIP_INDEX_URL=http://worker:{rt.dummy_token('worker1')}@127.0.0.1:8089/pkg/pypi.org/simple/" in line
+    assert f"PACKAGE_RELAY_TOKEN={rt.dummy_token('worker1')}" in line
     assert f"ANTHROPIC_AUTH_TOKEN={rt.dummy_token('worker1')}" in line
     assert "/area/T-5/inbox/task.md" in line and "/area/T-5/outbox/started" in line
     assert "goodbye.json" in line and "result.bundle" in line

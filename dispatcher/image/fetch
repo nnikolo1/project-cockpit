@@ -4,7 +4,8 @@
     fetch [--limit N] [--timeout S] https://<host>/<path>
 
 Only `https`. The request is `GET <relay>/pkg/<host>/<path>` on the loopback relay (`PACKAGE_RELAY`, default http://127.0.0.1:8089);
-the relay passes only the hosts on the owner's allowlist `package_hosts`. A redirect is followed only when it comes back through the
+the request names the Worker slot by `PACKAGE_RELAY_TOKEN`. The relay passes the hosts on the owner's allowlist `package_hosts`, and
+under the setting `fetch_policy` = `open_for_research` any https host for a task of type research (PC-187). A redirect is followed only when it comes back through the
 relay (a listed host) or stays on the same host, at most MAX_REDIRECTS times. The page is printed as plain text: scripts, styles and
 markup removed, links kept as `text (url)`, at most N characters (default 200 000; the rest is reported as cut); the first line is the
 final URL and the HTTP status. A refused host, a redirect to another host, a non-text type and a timeout each print one line to stderr
@@ -95,14 +96,14 @@ def page_text(body, ctype, page_url, relay):
     return body.strip()
 
 
-def get(relay, url, timeout):
-    """One GET of `url` through the relay: (status, {header: value}, body bytes)."""
+def get(relay, url, timeout, token=None):
+    """One GET of `url` through the relay, naming the Worker slot by its token: (status, {header: value}, body bytes)."""
     r = urllib.parse.urlsplit(relay)
     u = urllib.parse.urlsplit(url)
     path = PREFIX + u.hostname + (u.path or "/") + ("?" + u.query if u.query else "")
     c = http.client.HTTPConnection(r.hostname, r.port or 80, timeout=timeout)
     try:
-        c.request("GET", path, headers={"Accept": "text/html, text/*;q=0.9, */*;q=0.1"})
+        c.request("GET", path, headers={"Accept": "text/html, text/*;q=0.9, */*;q=0.1", **({"Authorization": f"Bearer {token}"} if token else {})})
         resp = c.getresponse()
         return resp.status, {k.lower(): v for k, v in resp.getheaders()}, resp.read()
     finally:
@@ -118,21 +119,22 @@ def check_url(url):
     return u
 
 
-def fetch(url, limit=DEFAULT_LIMIT, timeout=DEFAULT_TIMEOUT, relay=None):
+def fetch(url, limit=DEFAULT_LIMIT, timeout=DEFAULT_TIMEOUT, relay=None, token=None):
     """The page as text: (first line, text, characters cut). Raises Refused with a one-line message."""
     relay = (relay or os.environ.get("PACKAGE_RELAY") or DEFAULT_RELAY).rstrip("/")
+    token = token or os.environ.get("PACKAGE_RELAY_TOKEN")
     u = check_url(url)
     url = urllib.parse.urlunsplit(("https", u.hostname, u.path or "/", u.query, ""))
     for _ in range(MAX_REDIRECTS + 1):
         try:
-            status, headers, body = get(relay, url, timeout)
+            status, headers, body = get(relay, url, timeout, token)
         except (socket.timeout, TimeoutError):
             raise Refused(EXIT_TIMEOUT, f"timeout: no answer for {url} within {timeout} s") from None
         except OSError as e:
             raise Refused(EXIT_FAILED, f"failed: the relay at {relay} cannot be reached ({type(e).__name__})") from None
         if "x-package-relay" in headers:
             reason = headers["x-package-relay"]
-            raise Refused(EXIT_REFUSED if status in (403, 405) else EXIT_FAILED,
+            raise Refused(EXIT_REFUSED if status in (401, 403, 405) else EXIT_FAILED,
                           f"refused by the relay ({status}, {reason}): {urllib.parse.urlsplit(url).hostname}")
         if status in (301, 302, 303, 307, 308):
             loc = headers.get("location")

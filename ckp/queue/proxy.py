@@ -14,16 +14,27 @@ other method or host is refused. Links to listed hosts in a text answer (an inde
 rewritten to come back through the relay; a `Location` to another host is passed unchanged, so it leads nowhere from a Worker. The
 relay's own refusals carry the header `X-Package-Relay` (the reason), which tells them from the upstream's; the Workers' `fetch`
 (dispatcher/image/fetch) reads pages through it.
+
+PC-187, the relay's reach: every relay request names its Worker slot by the slot's dummy token (`Authorization: Bearer`, `x-api-key`, or
+the password of Basic credentials, as pip sends those of its index URL); a request without a known slot is refused. The setting
+`fetch_policy` (re-read at every request; unreadable: `allowlist`) with the value `open_for_research` lets a slot whose current task is of
+type `research` (the Dispatcher's state map `types`, re-read at every request; no entry or no readable state: not research) read any
+https host, its links and redirects coming back through the relay; every other case keeps the allowlist. Every request the relay serves
+is logged with the slot, the job id and the host (never the page), a refused one with the reason.
 What comes back is untrusted data. Web search needs no relay: the model service's own search runs inside /v1/messages.
 """
 import argparse
+import base64
 import datetime as dt
 import http.client
+import ipaddress
 import json
 import logging
 import os
 import re
+import socket
 import socketserver
+import ssl
 import threading
 from http.server import BaseHTTPRequestHandler
 
@@ -45,6 +56,9 @@ RELAY_HOST = re.compile(r"[A-Za-z0-9.:\[\]-]+")    # the Host header the Worker 
 PACKAGE_PASS = {"content-type", "content-length", "etag", "last-modified", "cache-control", "location"}
 REWRITE_TYPES = ("text/", "application/json", "application/vnd.pypi.simple")
 REWRITE_LIMIT = 32 * 1024 * 1024       # a text answer (index page) larger than this is refused (502) rather than held in memory
+FETCH_POLICIES = ("allowlist", "open_for_research")   # PC-187: the setting `fetch_policy`; the first is the default and the fallback
+RESEARCH = "research"                  # the task type that `open_for_research` opens the relay to
+ANY_HTTPS_LINK = re.compile(rb"https://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+)/")
 RECORD_VERSION = 1                    # PC-170: `v` of every usage line; lines without it are version 0 (no job, no model)
 
 
@@ -60,9 +74,37 @@ def https_upstream(method, path, headers, body):
     return r.status, r.getheaders(), chunks()
 
 
-def https_package(method, host, path, headers):
-    """Default package upstream: a read of https://<host><path>; returns (status, [(k, v)], iterable of byte chunks)."""
-    c = http.client.HTTPSConnection(host, timeout=60)
+class NotPublic(OSError):
+    """PC-187: the host of a research read resolves to no address or to one that is not globally routable (loopback, private, ...)."""
+
+
+def public_address(host, resolve=socket.getaddrinfo):
+    """PC-187: the address a research read connects to: the first of the host's addresses when all of them are global; else NotPublic.
+    The caller connects to that very address, so a second resolution cannot change it."""
+    try:
+        ips = [a[4][0] for a in resolve(host, 443, type=socket.SOCK_STREAM)]
+    except socket.gaierror as e:
+        raise NotPublic(f"{host} does not resolve") from e
+    if not ips or not all(ipaddress.ip_address(ip.split("%", 1)[0]).is_global for ip in ips):
+        raise NotPublic(f"{host} is not a public address")
+    return ips[0]
+
+
+class _PinnedHTTPS(http.client.HTTPSConnection):
+    """An https connection to a checked address, with the host's name for the certificate check and the Host header."""
+
+    def __init__(self, host, ip, timeout):
+        super().__init__(host, timeout=timeout)
+        self.ip, self.context = ip, ssl.create_default_context()
+
+    def connect(self):
+        self.sock = self.context.wrap_socket(socket.create_connection((self.ip, self.port), self.timeout), server_hostname=self.host)
+
+
+def https_package(method, host, path, headers, public_only=False):
+    """Default package upstream: a read of https://<host><path>; returns (status, [(k, v)], iterable of byte chunks). public_only
+    (PC-187, a research read of any host): only to a global address (NotPublic otherwise), connected to the address that was checked."""
+    c = _PinnedHTTPS(host, public_address(host), 60) if public_only else http.client.HTTPSConnection(host, timeout=60)
     c.request(method, path, headers=headers)
     r = c.getresponse()
 
@@ -83,13 +125,31 @@ def setting_package_hosts():
         return set()
 
 
-def package_env(base_url):
-    """The environment that points a Worker's package managers (pip is the one in the image) and its page reader `fetch` at the relay."""
-    return {"PIP_INDEX_URL": f"{base_url}{PACKAGE_PREFIX}pypi.org/simple/", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PACKAGE_RELAY": base_url}
+def setting_fetch_policy():
+    """PC-187: the setting `fetch_policy`, read now; `allowlist` when it cannot be read or is not a known value (fail closed)."""
+    try:
+        from ckp.settings import service   # late, as for package_hosts
+        r = service.get("fetch_policy")
+        return r["data"]["value"] if r["ok"] and r["data"]["value"] in FETCH_POLICIES else FETCH_POLICIES[0]
+    except Exception:   # noqa: BLE001 - whatever goes wrong, the allowlist rule applies
+        log.exception("fetch_policy unreadable: the package relay keeps the allowlist")
+        return FETCH_POLICIES[0]
+
+
+def package_env(base_url, token=None):
+    """The environment that points a Worker's package managers (pip is the one in the image) and its page reader `fetch` at the relay;
+    with the slot's dummy token (PC-187) both name their slot: pip by the credentials of its index URL, `fetch` by PACKAGE_RELAY_TOKEN."""
+    scheme, sep, rest = base_url.partition("://")
+    index = f"{scheme}{sep}worker:{token}@{rest}" if token else base_url
+    env = {"PIP_INDEX_URL": f"{index}{PACKAGE_PREFIX}pypi.org/simple/", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PACKAGE_RELAY": base_url}
+    return dict(env, PACKAGE_RELAY_TOKEN=token) if token else env
 
 
 def rewrite_links(data, hosts, base):
-    """`https://<host>/` of every listed host becomes `<base><host>/`, so that a link in an index page comes back through the relay."""
+    """`https://<host>/` of every listed host becomes `<base><host>/`, so that a link in an index page comes back through the relay;
+    hosts None (PC-187, a research slot under `open_for_research`): every https host."""
+    if hosts is None:
+        return ANY_HTTPS_LINK.sub(lambda m: base.encode() + m.group(1).lower() + b"/", data)
     for h in sorted(hosts):
         data = data.replace(f"https://{h}/".encode(), f"{base}{h}/".encode())
     return data
@@ -102,6 +162,18 @@ def worker_label(headers, workers):
     if auth.lower().startswith("bearer "):
         cred = cred or auth[7:]
     return workers.get(cred.strip())
+
+
+def relay_slot(headers, workers):
+    """PC-187: the Worker slot a relay request names by its dummy token (as worker_label, or the password of Basic credentials), or None."""
+    label = worker_label(headers, workers)
+    auth = headers.get("authorization") or ""
+    if label is None and auth.lower().startswith("basic "):
+        try:
+            label = workers.get(base64.b64decode(auth[6:].strip(), validate=True).decode().partition(":")[2])
+        except ValueError:   # binascii.Error and UnicodeDecodeError are ValueErrors
+            return None
+    return label
 
 
 def extract_usage(raw):
@@ -148,17 +220,27 @@ def extract_model(raw):
     return None
 
 
-def read_job(state_path, label):
-    """PC-170: the job id of the Worker slot `label`'s current run from the Dispatcher's state file (`jobs`, written before the launch);
-    None when there is no file, no entry or no usable one. Re-read on every request, so a restart of either side changes nothing."""
+def read_slot(state_path, label, key):
+    """The entry of the Worker slot `label` in the map `key` of the Dispatcher's state file (written before the launch): a non-empty
+    string, else None (no file, no entry, no usable one). Re-read on every request, so a restart of either side changes nothing."""
     if not state_path or not label:
         return None
     try:
         with open(state_path) as f:
-            job = (json.load(f).get("jobs") or {}).get(label)
+            v = (json.load(f).get(key) or {}).get(label)
     except (OSError, ValueError, AttributeError):
         return None
-    return job if isinstance(job, str) and job else None
+    return v if isinstance(v, str) and v else None
+
+
+def read_job(state_path, label):
+    """PC-170: the job id of the slot's current run (`jobs`), or None."""
+    return read_slot(state_path, label, "jobs")
+
+
+def read_task_type(state_path, label):
+    """PC-187: the type of the slot's current task (`types`), or None, which counts as not research."""
+    return read_slot(state_path, label, "types")
 
 
 class Usage:
@@ -203,7 +285,8 @@ def refusal(status, headers, raw):
     return {"status": status, **({"error": error} if error else {}), **({"retry_after": retry} if retry else {})}
 
 
-def make_handler(token, workers, usage, upstream, state_path=None, package_hosts=setting_package_hosts, package_upstream=https_package):
+def make_handler(token, workers, usage, upstream, state_path=None, package_hosts=setting_package_hosts, package_upstream=https_package,
+                 fetch_policy=setting_fetch_policy):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -211,7 +294,8 @@ def make_handler(token, workers, usage, upstream, state_path=None, package_hosts
             pass
 
         def _reply(self, status, label=None, relay=None):
-            log.info("%s %s %s worker=%s", status, self.command, self.path.split("?", 1)[0], label)
+            if not relay:   # the relay logs its own refusals, without the page
+                log.info("%s %s %s worker=%s", status, self.command, self.path.split("?", 1)[0], label)
             self.send_response(status)
             if relay:
                 self.send_header("x-package-relay", relay)   # the relay's own refusal, not the upstream's answer
@@ -221,24 +305,35 @@ def make_handler(token, workers, usage, upstream, state_path=None, package_hosts
             self.close_connection = True
 
         def package(self):
-            """PC-160: a read of a listed package host; refused: another method (405), a host not on the list (403)."""
+            """PC-160, PC-187: a read through the relay; refused: no known slot (401), another method (405), a host it may not read (403)."""
             host, _, rest = self.path[len(PACKAGE_PREFIX):].partition("/")
             host = host.lower()
+            label = relay_slot(self.headers, workers)
+            job = read_job(state_path, label)
+
+            def refuse(status, reason):
+                log.warning("package relay refused %s slot=%s job=%s host=%s: %s", self.command, label, job, host[:100], reason)
+                return self._reply(status, label, relay=reason)
+            if label is None:
+                return refuse(401, "unknown slot")
             if self.command not in READ_METHODS:
-                log.warning("package relay refused %s %s: not a read", self.command, host[:100])
-                return self._reply(405, relay="not a read")
-            hosts = package_hosts()
-            if not HOST_NAME.fullmatch(host) or host not in hosts:
-                log.warning("package relay refused %s %s: not on the allowlist", self.command, host[:100])
-                return self._reply(403, relay="host not on the allowlist")
+                return refuse(405, "not a read")
+            listed = package_hosts()
+            research = read_task_type(state_path, label) == RESEARCH and fetch_policy() == "open_for_research"
+            hosts = None if research else listed   # None: every https host (rewrite_links)
+            if not HOST_NAME.fullmatch(host) or not (research or host in listed):
+                return refuse(403, "host not on the allowlist")
             sent = self.headers.get("host") or ""
             base = f"http://{sent if RELAY_HOST.fullmatch(sent) else '127.0.0.1'}{PACKAGE_PREFIX}"
             h = {"User-Agent": "cockpit-package-relay", "Accept": self.headers.get("accept") or "*/*", "Accept-Encoding": "identity"}
-            try:
-                status, resp_headers, chunks = package_upstream(self.command, host, "/" + rest, h)
+            try:   # an unlisted host of a research read: global addresses only, never the owner's loopback or network
+                status, resp_headers, chunks = package_upstream(self.command, host, "/" + rest, h,
+                                                                **({"public_only": True} if host not in listed else {}))
+            except NotPublic:
+                return refuse(403, "not a public address")
             except OSError as e:
-                log.warning("package relay upstream failed %s: %s", host, type(e).__name__)
-                return self._reply(502, relay="upstream failed")
+                log.warning("package relay upstream of %s failed: %s", host, type(e).__name__)
+                return refuse(502, "upstream failed")
             ctype = next((v for k, v in resp_headers if k.lower() == "content-type"), "")
             body = None
             if self.command == "GET" and ctype.lower().startswith(REWRITE_TYPES):
@@ -246,10 +341,10 @@ def make_handler(token, workers, usage, upstream, state_path=None, package_hosts
                 for chunk in chunks:
                     body += chunk
                     if len(body) > REWRITE_LIMIT:
-                        log.warning("package relay: text answer of %s above %d bytes", host, REWRITE_LIMIT)
-                        return self._reply(502, relay="text answer too large")
+                        return refuse(502, "text answer too large")
                 body = rewrite_links(bytes(body), hosts, base)
-            log.info("%s %s %s%s (package relay)", status, self.command, host, ("/" + rest)[:200])
+            log.info("package relay served %s %s slot=%s job=%s host=%s%s", status, self.command, label, job, host,
+                     " (research)" if research else "")
             self.send_response(status)
             for k, v in resp_headers:
                 k = k.lower()
@@ -324,12 +419,12 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 def make_server(socket_path, token, workers, usage, upstream=https_upstream, state_path=None, package_hosts=setting_package_hosts,
-                package_upstream=https_package):
+                package_upstream=https_package, fetch_policy=setting_fetch_policy):
     if len(socket_path.encode()) >= SOCKET_PATH_LIMIT:
         raise ValueError("socket path must be shorter than %d bytes" % SOCKET_PATH_LIMIT)
     if os.path.exists(socket_path):
         os.unlink(socket_path)
-    srv = Server(socket_path, make_handler(token, workers, usage, upstream, state_path, package_hosts, package_upstream))
+    srv = Server(socket_path, make_handler(token, workers, usage, upstream, state_path, package_hosts, package_upstream, fetch_policy))
     os.chmod(socket_path, 0o600)
     return srv
 

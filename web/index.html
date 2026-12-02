@@ -1042,7 +1042,8 @@ function vActionLog(){
 function settingForm(fl,ro){
   const list=String(fl.type||'').startsWith('list:'),show=v=>list?(v||[]).join(', '):(v==null?'':String(v));
   return '<form class="card" data-form="setting" data-key="'+esc(fl.key)+'" style="display:flex;flex-direction:column;gap:12px"><div class="field"><label for="g_'+esc(fl.key)+'">'+esc(fl.label)+(fl.unit?' ('+esc(fl.unit)+')':'')+'</label>'
-   +(list?'<input id="g_'+esc(fl.key)+'" name="value" type="text" value="'+esc(show(fl.value))+'"'+(ro?' disabled':'')+'>'
+   +(fl.choices?'<select id="g_'+esc(fl.key)+'" name="value"'+(ro?' disabled':'')+'>'+fl.choices.map(c=>'<option value="'+esc(String(c))+'"'+(c===fl.value?' selected':'')+'>'+esc(String(c))+'</option>').join('')+'</select>'
+     :list?'<input id="g_'+esc(fl.key)+'" name="value" type="text" value="'+esc(show(fl.value))+'"'+(ro?' disabled':'')+'>'
      :'<input id="g_'+esc(fl.key)+'" name="value" type="number" step="1"'+(fl.minimum!=null?' min="'+fl.minimum+'"':'')+(fl.maximum!=null?' max="'+fl.maximum+'"':'')+' value="'+esc(show(fl.value))+'"'+(ro?' disabled':'')+'>')
    +'<span class="muted" style="font-size:12px">'+esc(fl.description)+'.'+(fl.minimum!=null?' At least '+fl.minimum+'.':'')+(fl.maximum!=null?' Most '+fl.maximum+'.':'')+' Default '+esc(list?(show(fl.default)||'empty'):String(fl.default))+'.'+(fl.error?' '+esc(fl.error):'')+'</span></div>'
    +(ro?'':'<div><button class="btn primary">Save</button></div>')+'</form>';

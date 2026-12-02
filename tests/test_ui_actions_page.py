@@ -169,6 +169,15 @@ def test_a_list_setting_is_a_text_field_of_its_items():
     assert 'type="text" value="pypi.org, files.pythonhosted.org"' in html and "Default empty." in html
 
 
+def test_a_choice_setting_is_a_select_of_its_values():
+    fl = dict(key="fetch_policy", label="fetch policy", description="the reach", type="str", unit=None, minimum=None, maximum=None,
+              choices=["allowlist", "open_for_research"], default="allowlist", value="open_for_research", error=None)
+    html = run("return settingForm(%s,false);" % json.dumps(fl))
+    assert '<select id="g_fetch_policy" name="value">' in html and '<option value="open_for_research" selected>' in html
+    assert '<option value="allowlist">' in html and "Default allowlist." in html
+    assert "disabled" in run("return settingForm(%s,true);" % json.dumps(fl))
+
+
 @pytest.mark.ui_action("form:cardsettings", "form:cardsettings/refused")
 def test_card_settings_form_reads_the_thresholds_as_numbers():
     setup = "CSET={values:{churn_colour:'size',quality_thresholds:{coverage:{direction:'high',ok:80,warn:60}}}};"

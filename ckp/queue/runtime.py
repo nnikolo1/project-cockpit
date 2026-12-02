@@ -322,7 +322,7 @@ class Runtime:
         clone = self.clone_main(user, task_id, project)
         base = self.guest_dir(task_id, project)
         relay = f"http://127.0.0.1:{self.cfg.relay_port}"
-        env = dict(agent.env(user, relay, dummy_token(user)), **package_env(relay),   # PC-160: pip reads through the package relay
+        env = dict(agent.env(user, relay, dummy_token(user)), **package_env(relay, dummy_token(user)),   # PC-160/187: pip and fetch read through the relay, naming their slot
                    HOME=f"/home/{user}", TMPDIR=f"/home/{user}/.tmp", WORKER_TASK_ID=task_id, WORKER_OUTBOX=f"{base}/outbox")  # 4t: for the Stop hook
         prompt = INSTRUCTION.format(inbox=f"{base}/inbox", outbox=f"{base}/outbox", clone=clone)
         backstop = 2 * self.cfg.runaway_minutes * 60

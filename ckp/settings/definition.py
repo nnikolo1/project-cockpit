@@ -66,6 +66,10 @@ SETTINGS = (
     _s("package_hosts", "proxy", "list:str", [], "package hosts",
        "the hosts the Workers may read packages and web pages (with fetch) from through the host proxy (read-only); empty: none",
        pattern=r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+"),
+    # --- PC-187: the relay's reach (owner, 2026-12-02: "Workers shall not be impeded in research tasks"); the default changes nothing ---
+    _s("fetch_policy", "proxy", "str", "allowlist", "fetch policy",
+       "allowlist: the Workers read only the package hosts; open_for_research: a Worker on a task of type research reads any https host "
+       "(read-only), every other task keeps the allowlist", choices=("allowlist", "open_for_research")),
     # --- an environment (today <home>/env/<project>.json, ckp/store/env.py) ---
     _s("port", "environment", "int", 8795, "port", "the port the viewer of this environment listens on", scope="environment", restart=True,
        minimum=1024, maximum=65535),
