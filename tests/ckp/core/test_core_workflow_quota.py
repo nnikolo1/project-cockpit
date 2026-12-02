@@ -103,7 +103,7 @@ def test_readings_of_an_empty_table(db):
 # --- the task type deployment
 
 def file(conn, type, at="2026-11-01T00:00:00Z"):
-    r = W.file_task(conn, "PC", "a title", "a text", type, "must", 2, actor="owner", at=at)
+    r = W.file_task(conn, "PC", "a title", "a text", type, 2, actor="owner", at=at)
     assert r["ok"], r
     return r["data"]["task_id"]
 

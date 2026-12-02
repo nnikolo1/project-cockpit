@@ -1,6 +1,5 @@
-"""Tests of migration 0003 (PC-171): the quota_reading table and the task type deployment. It applies on top of 0002 and sets
-version 3; versions 1 and 2 upgrade, 3 is left alone; every CHECK and NOT NULL; the index."""
-import shutil
+"""Tests of the quota_reading table of the baseline migration (PC-171) and the task type deployment: every CHECK and NOT NULL;
+the index."""
 import sqlite3
 
 import pytest
@@ -21,51 +20,10 @@ def reading(conn, **kw):
     conn.execute(f"INSERT INTO quota_reading ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
 
 
-def folder_with(tmp_path, *names):
-    f = tmp_path / "m"
-    f.mkdir()
-    for n in names:
-        shutil.copy(taskdb.MIGRATIONS / n, f)
-    return f
-
-
-def upto3(tmp_path):
-    """The migrations 1 to 3 (a later migration has its own tests)."""
-    f = tmp_path / "m3"
-    if not f.exists():
-        f.mkdir()
-        for n in ("0001_schema.sql", "0002_job.sql", "0003_quota_deployment.sql"):
-            shutil.copy(taskdb.MIGRATIONS / n, f)
-    return f
-
-
-@pytest.mark.parametrize("have", [1, 2])
-def test_versions_1_and_2_upgrade_to_3_and_keep_their_data(tmp_path, have):
-    older = folder_with(tmp_path, *["0001_schema.sql", "0002_job.sql"][:have])
-    conn = taskdb.open_db(tmp_path / "w.db", older)
-    assert taskdb.version(conn) == have
-    conn.execute("INSERT INTO project VALUES ('PC', 'cockpit', 'owner/cockpit')")
-    conn.close()
-    conn = taskdb.open_db(tmp_path / "w.db", upto3(tmp_path))
-    assert taskdb.version(conn) == 3
-    assert conn.execute("SELECT id FROM project").fetchall() == [("PC",)]
-    assert conn.execute("SELECT count(*) FROM quota_reading").fetchone()[0] == 0
-    assert conn.execute("SELECT count(*) FROM task_type WHERE name='deployment'").fetchone()[0] == 1
-    conn.close()
-
-
-def test_version_3_is_left_alone(tmp_path):
-    taskdb.open_db(tmp_path / "w.db", upto3(tmp_path)).close()
-    conn = taskdb.open_db(tmp_path / "w.db", upto3(tmp_path))   # a second run would fail on CREATE TABLE and on the task_type key
-    assert taskdb.version(conn) == 3
-    assert conn.execute("SELECT count(*) FROM task_type WHERE name='deployment'").fetchone()[0] == 1
-    conn.close()
-
-
 def test_a_deployment_task_can_be_filed(db):
     db.execute("INSERT INTO project VALUES ('PC', 'cockpit', 'owner/cockpit')")
-    db.execute("INSERT INTO task (task_id, project_id, title, description, type, class, priority, text_hash)"
-               " VALUES ('PC-1', 'PC', 't', 'd', 'deployment', 'must', 2, 'h')")
+    db.execute("INSERT INTO task (task_id, project_id, title, description, type, priority, text_hash)"
+               " VALUES ('PC-1', 'PC', 't', 'd', 'deployment', 2, 'h')")
     assert db.execute("SELECT type FROM task").fetchone() == ("deployment",)
 
 

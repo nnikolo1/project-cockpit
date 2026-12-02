@@ -238,7 +238,7 @@ def test_the_workflow_store_reads_and_moves_a_task(tmp_path):
     from ckp.store import taskdb
     conn = taskdb.open_db(tmp_path / "w.db")
     conn.execute("INSERT INTO project VALUES ('PC', 'cockpit', 'owner/cockpit')")
-    tid = W.file_task(conn, "PC", "Deploy", f"Deploy {TAG}", "deployment", "must", 1, "owner")["data"]["task_id"]
+    tid = W.file_task(conn, "PC", "Deploy", f"Deploy {TAG}", "deployment", 1, "owner")["data"]["task_id"]
     assert W.move(conn, tid, "released", "owner")["ok"]
     # the transitions released -> merged | failed of the IA are not in the table yet (no DDL in this task): a test stands in for them
     conn.execute("INSERT INTO transition (from_state, to_state, actor) VALUES ('released', 'merged', 'interactive')")

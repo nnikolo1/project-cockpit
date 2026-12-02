@@ -22,7 +22,7 @@ def dump(conn):
 
 
 def file(conn, project="PC", type="feature", at=T0):
-    r = W.file_task(conn, project, "a title", "a text", type, "must", 2, "owner", at=at)
+    r = W.file_task(conn, project, "a title", "a text", type, 2, "owner", at=at)
     assert r["ok"], r
     return r["data"]["task_id"]
 

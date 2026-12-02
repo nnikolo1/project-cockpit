@@ -1,7 +1,8 @@
 """The workflow-state database (ADR 0023, PC-162): open a SQLite file, apply the missing migrations, refuse a newer one.
 
-The schema version is SQLite's `PRAGMA user_version`; migration file N (migrations/NNNN_name.sql) sets it to N. Foreign keys
-are on for every connection opened here. The location of the database is the caller's (a parameter)."""
+The schema version is SQLite's `PRAGMA user_version`; migration file N (migrations/NNNN_name.sql) sets it to N. The code
+expects VERSION: one baseline migration, 0001_schema.sql, holds the whole ERM until the first live database exists (owner,
+2026-12-02). Foreign keys are on for every connection opened here. The location of the database is the caller's (a parameter)."""
 import logging
 import pathlib
 import re
@@ -10,6 +11,7 @@ import sqlite3
 log = logging.getLogger(__name__)
 
 MIGRATIONS = pathlib.Path(__file__).with_name("migrations")
+VERSION = 1   # the schema version this code reads and writes (docs/erm-baseline.md)
 
 
 class TooNew(Exception):
@@ -32,6 +34,8 @@ def open_db(path, folder=MIGRATIONS):
     """Open the database at `path` (created when missing), apply the missing migrations, each in one transaction, and
     return the connection (foreign keys on, autocommit). Raises TooNew for a database newer than the code."""
     steps = migrations(folder)
+    if folder == MIGRATIONS and len(steps) != VERSION:
+        raise ValueError(f"the code expects schema version {VERSION}, the migrations reach {len(steps)}")
     conn = sqlite3.connect(path, isolation_level=None)
     try:
         conn.execute("PRAGMA foreign_keys=ON")
