@@ -91,7 +91,18 @@ def backup(d, now):
     return [("backup", [what + ("" if age is None else f" ({age:.1f} hours)") for what, age in found])] if found else []
 
 
+def usage_attributed(d, now):
+    found = d["usage"].get("attribution") or []
+    return [("token usage", found)] if found else []
+
+
 CHECKS = (
+    Check("usage.attributed", "what the queue wrote is missing from the Token Usage page",
+          "There shall be at all times up-to-date token usage statistics (owner, 2026-12-03, F-1576); the page counts every proxy line of a "
+          "registered project's task and every processing-log record names a registered project (standing policies (0) and (1), owner, 2026-11-24).",
+          "window 24 hours; unregistered project key or proxy line in no task",
+          "Find why the Token Usage page does not count what the queue wrote ({subject}): the processing log's project key, the registry, or the "
+          "attribution of the proxy lines (ckp.store.usage_inputs); fix the cause and add the case to its test.", usage_attributed),
     Check("structure.unsorted-share", "more than 30 percent of a module's files unsorted",
           "When more than 30 percent of a module's files are unsorted (kept in the module because they fit no sub-module unambiguously), "
           "that is a policy violation (structure policy, owner, 2026-11-24).",

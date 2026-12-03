@@ -136,6 +136,8 @@ def test_render_with_a_projects_file_writes_the_viewer_and_the_watch_from_the_re
     t = got["com.project-cockpit.token-inputs.plist"]   # PC-156: the inputs nothing else refreshes, well inside 24 hours
     assert t["ProgramArguments"][1:] == [link + "/tools/token_inputs_refresh.py", "--projects-file", str(tmp_path / "projects.json")]
     assert t["StartInterval"] <= 24 * 3600 and t["RunAtLoad"]
+    from ckp.store import usage_inputs as UI
+    assert {lbl + ".plist" for lbl in UI.PRODUCERS.values()} <= set(got)   # F-1576: every token input has its producer scheduled
     assert capsys.readouterr().out.count("launchctl bootstrap") == 5
 
 

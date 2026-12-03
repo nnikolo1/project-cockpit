@@ -110,6 +110,8 @@ def metadata_gaps(project, now, modules, cards, metrics, usage, policies, max_ag
         if last is None:
             add("token_usage", f"Token Usage: no {label}" if text is None else f"Token Usage: {label} has no readable record")
     g += input_staleness(project, usage, now, max_age_h)
+    for what in usage.get("attribution") or []:  # the page lags what the queue wrote, whatever the age of the files
+        add("token_usage", f"Token Usage: {what}")
     cfg, files = policies.get("config"), policies.get("files")
     if not cfg:
         add("policies", "Policies not configured (no usable `rules` in the module map)")
