@@ -68,7 +68,7 @@ def test_the_usage_api_reads_the_queue_root(tmp_path, monkeypatch):
     monkeypatch.setattr(api_context, "QUEUE_ROOT", tmp_path / "queue")
     queue_setup(tmp_path / "queue")
     rep = api_usage.get_usage(dict(name="alpha", repo="o/alpha"), projects={"alpha": dict(name="alpha", repo="o/alpha")})
-    assert rep["days"][0]["key"] == "2026-11-28" and rep["days"][0]["input_tokens"] == 8
+    assert rep["days"][0]["key"] == "2026-11-28" and rep["days"][0]["input_tokens"] == 115   # the account's days (F-1576): every proxy line, whichever project's task
     assert [(t["task"], t["proxy"], t["note"]) for t in rep["tasks"]][0] == ("a-1", 5, 42)   # the note from the queue's area
     assert rep["quota"] is not None
 

@@ -199,3 +199,26 @@ def attribution_gaps(queue_root, data_dir, now, window_h=24):
             out.append(f"{len(orphans)} proxy line(s) of the last {window_h} hours belong to no task of a registered project "
                        f"(newest {_dt.datetime.fromtimestamp(last, _dt.timezone.utc):%Y-%m-%d %H:%M} UTC), so the page does not count them")
     return out
+
+
+def account(names, data_dir=None, queue_root=None, snapshot=None):
+    """The inputs of the whole account, whichever project: the queue's proxy lines and quota readings united with every project's own files,
+    the transcript and statistics-cache files of each project in `names` (lists), the status line's snapshot text and the times of the last runs
+    of the producers: `quota_ran_at` (the collector touches its history on every run), `transcripts_ran_at` (the newest write of a transcript file)."""
+    q = layout.queue(queue_root or layout.home() / "task-queue")
+    ds = [layout.project_dir(n, data_dir) for n in names]
+    out = dict(proxy=_merge(_read(q["usage"]), *[_read(d / FILES["proxy"]) for d in ds]),
+               quota=_merge(_read(q["quota"]), *[_read(d / FILES["quota"]) for d in ds]),
+               transcripts=[t for t in (_read(d / FILES["transcript"]) for d in ds) if t is not None],
+               aggregates=[t for t in (_read(d / FILES["aggregate"]) for d in ds) if t is not None],
+               snapshot=_read(pathlib.Path(snapshot).expanduser()) if snapshot else None)
+
+    def mtime(p):
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return None
+    ran = [mtime(q["quota"])]
+    out["quota_ran_at"] = max((t for t in ran if t is not None), default=None)
+    out["transcripts_ran_at"] = max((t for t in (mtime(d / FILES["transcript"]) for d in ds) if t is not None), default=None)
+    return out
