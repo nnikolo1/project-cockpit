@@ -6,7 +6,7 @@ import json
 import pathlib
 import sys
 
-from ckp.core import usage as core_usage
+from ckp.core import health, usage as core_usage
 from ckp.api import cache as api_cache, context as api_context
 
 from ckp.api.result import ok
@@ -72,8 +72,25 @@ def get_usage(p, data_dir=None, projects=None, today=None):
          for q, s in zip(ps, srcs)],
         [s["transcript"] for s in srcs], [s["aggregate"] for s in srcs],
         today or dt.datetime.now(dt.timezone.utc).date())
+    rep["stale"] = _stale(p, src, data_dir, today)
     rep["reconcile"] = _reconcile_card(d, p.get("stats_cache"), api_context.QUEUE_ROOT)
     return rep
+
+
+def _stale(p, src, data_dir=None, today=None):
+    """What the page cannot vouch for, as sentences the page shows at its top (owner, F-1576: current at all times, or plainly stale and since when):
+    an input older than 24 hours (the policy's generalized check, ckp.core.health) and what the queue wrote that no registered project counts
+    (usage_inputs.attribution_gaps). [] when the page is current. `today` (tests) fixes the clock and skips the file ages."""
+    name = p.get("name") or p["repo"].split("/")[-1]
+    now = dt.datetime.combine(today, dt.time(), dt.timezone.utc) if today else dt.datetime.now(dt.timezone.utc)
+    home = data_dir or api_context.DATA_DIR
+    try:
+        ages = {} if today else usage_inputs.inputs_age_h(usage_inputs.mtimes(name, home, api_context.QUEUE_ROOT), now.timestamp())
+        out = [g["what"] + ("" if g["age_h"] is None else f" ({g['age_h']:g} h)") for g in health.input_staleness(name, dict(src, ages=ages), now, 24)]
+        return out + usage_inputs.attribution_gaps(api_context.QUEUE_ROOT, home, now)
+    except Exception:  # the warning must never take the page down
+        log.exception("staleness check failed")
+        return []
 
 
 def _reconcile_card(d, cache=None, queue_root=None):

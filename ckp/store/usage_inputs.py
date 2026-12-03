@@ -11,14 +11,18 @@ places: the project's own file (its history) and the queue's lines that belong t
 Lines are sorted by time, a line found in both places counted once. `inputs_age_h` gives the hours since each input was last written, whichever
 project or file: the input of the generalized staleness check of the policy (ckp.core.health.input_staleness).
 """
+import datetime as _dt
 import json
 import pathlib
 
 from ckp.core.usage import _epoch, _json_lines
-from ckp.store import layout
+from ckp.store import layout, registry
 
 FILES = dict(proxy="proxy-usage.jsonl", plog="processing/processing.jsonl", quota="quota-history.jsonl",
              transcript="transcript-usage.jsonl", aggregate="stats-cache-usage.jsonl")
+# The job that writes each input (the label of its launchd definition): the test of the renderer fails for an input whose producer is not scheduled.
+DISPATCHER, QUOTA, INPUTS = "com.project-cockpit.dispatcher.queue", "com.project-cockpit.quota.queue", "com.project-cockpit.token-inputs"
+PRODUCERS = dict(proxy=DISPATCHER, plog=DISPATCHER, quota=QUOTA, transcript=INPUTS, aggregate=INPUTS)
 OPEN_STATES = ("launched", "wip")         # a task whose last record is one of these is still running
 
 
@@ -54,8 +58,16 @@ def _merge(*parts):
     return "".join(line + "\n" for _, _, line in sorted(keyed))
 
 
+def keys_of(name, home=None):
+    """The keys a processing-log record may name project `name` by: its name and, when registered, its short (PC-211: the log of the cut-over
+    carries the short, `PC`; the lines before it the name). Missing this was why the page stopped at the cut-over (2026-12-03)."""
+    r = registry.find(name, home)
+    return {name} | ({registry.short_of(r)} if r and registry.short_of(r) else set())
+
+
 def project_plog(text, name):
-    """The queue's processing-log lines of project `name`."""
+    """The queue's processing-log lines of project `name` (a name, or a set of the keys it goes by)."""
+    names = {name} if isinstance(name, str) else set(name)
     keep = []
     for line in (text or "").splitlines():
         try:
@@ -65,7 +77,7 @@ def project_plog(text, name):
         if not isinstance(rec, dict):
             continue
         p = rec.get("project")
-        if p == name or (p is None and pathlib.PurePath(str(rec.get("folder") or "")).parent.name == name
+        if p in names or (p is None and pathlib.PurePath(str(rec.get("folder") or "")).parent.name in names
                          and pathlib.PurePath(str(rec.get("folder"))).parent.parent.name == "area"):
             keep.append(line)
     return None if text is None else "".join(x + "\n" for x in keep)
@@ -103,9 +115,9 @@ def project_usage(usage_text, spans):
     return "".join(x + "\n" for x in keep)
 
 
-def combine(name, own, queue):
+def combine(name, own, queue, keys=None):
     """Pure: own = {key: text|None} of the project's folder, queue = {key: text|None} of the queue's root (or {} without one)."""
-    plog = project_plog(queue.get("plog"), name)
+    plog = project_plog(queue.get("plog"), keys or name)
     out = dict(own)
     out["plog"] = _merge(own.get("plog"), plog)
     out["proxy"] = _merge(own.get("proxy"), project_usage(queue.get("proxy"), task_spans(plog)))
@@ -127,7 +139,7 @@ def load(name, data_dir=None, queue_root=None):
     q = layout.queue(queue_root or layout.home() / "task-queue", name)
     own = {k: _read(d / f) for k, f in FILES.items()}
     queue = dict(proxy=_read(q["usage"]), plog=_read(q["plog"]), quota=_read(q["quota"]))
-    out = combine(name, own, queue)
+    out = combine(name, own, queue, keys_of(name, data_dir))
     out["areas"] = [d / "area", q["area"]]
     return out
 
@@ -161,3 +173,29 @@ def mtimes(name, data_dir=None, queue_root=None):
         except OSError:
             return None
     return {k: [m(p) for p in ps] for k, ps in paths(name, data_dir, queue_root).items()}
+
+
+def attribution_gaps(queue_root, data_dir, now, window_h=24):
+    """The end-to-end check of the page: what the queue wrote and the page cannot show, as sentences ([] when all is accounted for).
+    (1) a processing-log record naming a project that is none of the registered names or shorts; (2) a proxy line of the last `window_h`
+    hours inside no task of any registered project. Either means the page lags the proxy, whatever the age of the files (the failure of
+    2026-12-03: the files were fresh, the page was not)."""
+    q = layout.queue(queue_root or layout.home() / "task-queue")
+    plog, proxy = _read(q["plog"]), _read(q["usage"])
+    recs = registry.load(data_dir)
+    known = set().union(*(keys_of(r["name"], data_dir) for r in recs if r.get("name"))) if recs else set()
+    out = []
+    unknown = sorted({str(r.get("project")) for r in _json_lines(plog) or []
+                      if r.get("task") and r.get("project") and r["project"] not in known})
+    if unknown:
+        out.append(f"processing log names project(s) not in the registry: {', '.join(unknown)}")
+    if proxy is not None and known:
+        spans = task_spans(project_plog(plog, known))
+        lo = now.timestamp() - window_h * 3600
+        orphans = [t for t in (_time(r) for r in _json_lines(proxy) or []) if t is not None and t >= lo
+                   and not any(a <= t <= b for a, b, _ in spans)]
+        if orphans:
+            last = max(orphans)
+            out.append(f"{len(orphans)} proxy line(s) of the last {window_h} hours belong to no task of a registered project "
+                       f"(newest {_dt.datetime.fromtimestamp(last, _dt.timezone.utc):%Y-%m-%d %H:%M} UTC), so the page does not count them")
+    return out

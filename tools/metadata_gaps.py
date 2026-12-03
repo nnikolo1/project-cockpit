@@ -57,7 +57,7 @@ def collect(p, data_dir, now, queue_root=None):
     metrics = _json(pathlib.Path(p["code"]) / "metrics.json") if p.get("code") else None
     qroot = queue_root or pathlib.Path(data_dir) / "task-queue"
     got = usage_inputs.load(p["name"], data_dir, qroot)
-    usage = dict(quota=got["quota"], transcript=got["transcript"], proxy=got["proxy"], aggregate=got["aggregate"], plog=got["plog"],
+    usage = dict(attribution=usage_inputs.attribution_gaps(qroot, data_dir, now), quota=got["quota"], transcript=got["transcript"], proxy=got["proxy"], aggregate=got["aggregate"], plog=got["plog"],
                  ages=usage_inputs.inputs_age_h(usage_inputs.mtimes(p["name"], data_dir, qroot), now.timestamp()))
     files = None
     if p.get("git"):
