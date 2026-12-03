@@ -460,6 +460,9 @@ def usage_report(usage_text, plog_text, goodbye_tokens, quota_text=None):
         if t is not None:
             reqs.append((t, rec.get("worker") or "?", _counts(rec)))
     end_day = max((dt.datetime.fromtimestamp(t, dt.timezone.utc).date() for t, _, _ in reqs), default=None)
+    newest_read = max((t for r in _json_lines(quota_text) or [] for t in [_epoch(r.get("ts"))] if t is not None), default=None)
+    if newest_read is not None:   # the day list reaches the newest reading too (F-1576): a day with a reading but no Worker request is a day
+        end_day = max(filter(None, [end_day, dt.datetime.fromtimestamp(newest_read, dt.timezone.utc).date()]))
     ends, quota = _quota(quota_text, end_day)
     groups = {"days": {}, "windows": {}}
     if end_day is not None:

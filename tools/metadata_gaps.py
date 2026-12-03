@@ -26,7 +26,9 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import cockpit as C  # noqa: E402
 import logic as L  # noqa: E402
-from ckp.store import usage_inputs  # noqa: E402
+from ckp.store import registry, usage_inputs  # noqa: E402
+from ckp.core import usage_account  # noqa: E402
+from ckp.queue import quota as quota_collect  # noqa: E402
 
 log = logging.getLogger("metadata_gaps")
 DEFAULT_PROJECTS = "~/.config/project-cockpit/projects.json"  # the example path of docs/deployment.md
@@ -46,6 +48,18 @@ def _json(path):
         return None
 
 
+def account_gaps(data_dir, qroot, now):
+    """What the account-wide Token Usage tab cannot vouch for (F-1576), the same comparison the page makes: its newest 5-hour row against the newest
+    reading and the newest line of every source, the quota collector's own run, the transcript job's run (ckp.core.usage_account)."""
+    names = [r["name"] for r in registry.load(data_dir) if r.get("name")]
+    acc = usage_inputs.account(names, data_dir, qroot, quota_collect.DEFAULT_SNAPSHOT)
+    t = now.timestamp()
+    view = usage_account.build(acc["proxy"], acc["quota"], acc["transcripts"], acc["aggregates"], t)
+    return (usage_account.lag_gaps(view, acc["quota"], acc["proxy"], acc["transcripts"])
+            + (usage_account.collector_status(acc["snapshot"], acc["quota_ran_at"], t)["stale"] if acc["quota"] is not None else [])   # a missing input is its own gap
+            + (usage_account.transcript_gap(None, acc["transcripts_ran_at"], t) if acc["transcripts"] else []))
+
+
 def collect(p, data_dir, now, queue_root=None):
     """The project's files -> the arguments of logic.metadata_gaps after `project` and `now`. The token-usage inputs are read where they are
     written now (ckp.store.usage_inputs: the project's folder and the queue's root `queue_root`, default <data dir>/task-queue)."""
@@ -57,7 +71,7 @@ def collect(p, data_dir, now, queue_root=None):
     metrics = _json(pathlib.Path(p["code"]) / "metrics.json") if p.get("code") else None
     qroot = queue_root or pathlib.Path(data_dir) / "task-queue"
     got = usage_inputs.load(p["name"], data_dir, qroot)
-    usage = dict(attribution=usage_inputs.attribution_gaps(qroot, data_dir, now), quota=got["quota"], transcript=got["transcript"], proxy=got["proxy"], aggregate=got["aggregate"], plog=got["plog"],
+    usage = dict(attribution=usage_inputs.attribution_gaps(qroot, data_dir, now) + account_gaps(data_dir, qroot, now), quota=got["quota"], transcript=got["transcript"], proxy=got["proxy"], aggregate=got["aggregate"], plog=got["plog"],
                  ages=usage_inputs.inputs_age_h(usage_inputs.mtimes(p["name"], data_dir, qroot), now.timestamp()))
     files = None
     if p.get("git"):

@@ -1091,6 +1091,23 @@ const PTICKS=[25,50,75,100];
 function pctWidth(v){v=Number(v);return v>0?Math.min(100,v):0;}
 function pctBar(v,label,cls){return '<span class="pbar'+(cls?' '+cls:'')+'" role="img" aria-label="'+esc(label)+'"><i style="width:'+pctWidth(v)+'%"></i>'+PTICKS.map(t=>'<s data-tick="'+t+'" style="left:'+t+'%"></s>').join('')+'</span>';}
 function pctScale(){return '<span class="pscale" aria-hidden="true">'+[0].concat(PTICKS).map(t=>'<span style="left:'+t+'%">'+t+(t===100?' %':'')+'</span>').join('')+'</span>';}
+/* What a row holds, by source (owner, 2026-12-03, F-1576): the sources that count, and for a window with a vendor reading the tokens no source counted. */
+function sourcesText(r){const nf=x=>x.toLocaleString('en-US'),s=r.sources||{},k=Object.keys(s);
+  let t=k.length?k.map(x=>esc(x)+' '+nf(s[x])).join(', '):'no tokens counted';
+  if(r.reading!=null)t+=' | quota reading '+r.reading+' %'+(r.uncounted_pct!=null?', not counted (CW and other devices): about '+r.uncounted_pct+' % (~'+nf(r.uncounted_tokens)+' tokens)':'');
+  return t;}
+function agoText(m){return m==null?'never':m<1?'under a minute ago':m<90?Math.round(m)+' min ago':(m/60).toFixed(1)+' h ago';}
+/* The account's total first: the vendor's newest reading and how current it is, the collector's own run, the current window by source, and the last 24 hours sliced. */
+function totalCard(U){
+  const a=U.account;if(!a)return '';
+  const n=a.now,c=a.collector||{},nf=x=>x.toLocaleString('en-US'),w=(U.windows||[])[0];
+  const slice=(t,rows)=>'<td style="vertical-align:top;padding-right:24px"><b>'+t+'</b><br>'+((rows||[]).slice(0,8).map(r=>esc(r[0])+': <span class="mono">'+nf(r[1])+'</span>').join('<br>')||'<span class="muted">none</span>')+'</td>';
+  return '<div class="card"><h2>Total usage of the account</h2>'
+   +'<div>Vendor reading '+(n?'(newest in the history, '+esc(n.ts.replace('T',' ').slice(0,16))+' UTC): <b>'+(n.five_hour==null?'-':n.five_hour+' %')+'</b> of the 5-hour window, <b>'+(n.seven_day==null?'-':n.seven_day+' %')+'</b> of the weekly window':'none')+'.</div>'
+   +'<div class="muted">Quota collector (every 3 min): last run '+agoText(c.ran_age_min)+'; last value read from the status line '+agoText(c.read_age_min)+(c.five_hour!=null?': '+c.five_hour+' % 5-hour, '+c.seven_day+' % weekly':'')+'. The history records a value only when it changes, so an old newest reading with a recent run means no change.</div>'
+   +(w?'<div style="margin-top:6px">Current 5-hour window ('+esc(w.key)+' UTC): '+sourcesText(w)+'</div>':'')
+   +'<div class="muted" style="margin-top:6px">The vendor’s reading is the authority for the total. The Cockpit counts the Workers (the proxy), IA (interactive sessions and their sub-agents, every project) and headless sessions; CW (Claude on the web, Cowork, other devices, the tool’s own overhead) cannot be counted: it is the remainder between the reading and the counted tokens'+(a.calibration?' (calibrated on the window that lost least to uncounted use, '+nf(a.calibration.tokens_per_percent)+' tokens per percent; the remainder is a lower bound)':' (no calibration yet)')+'.</div>'
+   +'<table style="margin-top:8px"><tr>'+slice('By source, last 24 h',a.slices&&a.slices.source)+slice('By model, last 24 h',a.slices&&a.slices.model)+slice('By project folder or Worker, last 24 h',a.slices&&a.slices.folder)+'</tr></table></div>';}
 /* A usage table (per day or per 5-hour window). The bar column (owner, 2026-11-25, PC-105): where the vendor's quota readings cover the row,
    quota(r) gives {pct, label} and the bar is that percentage with the text "<label> <pct> %"; else quota(r) is null and the bar is the row's
    share of the largest row listed, a lighter fill, with the text "share of the largest row <n> %". */
@@ -1100,9 +1117,9 @@ function usageTable(title,rows,empty,quota,what){
   const mx=Math.max(1,...rows.map(r=>r.total)),q=quota||(()=>null);
   const bar=r=>{const v=q(r);if(v&&v.pct!=null)return '<td class="ubar" data-bar="quota">'+pctBar(v.pct,v.label+' '+v.pct+' % used')+' <span class="mono">'+esc(v.label)+' '+v.pct+' %</span></td>';
     const s=100*r.total/mx;return '<td class="ubar" data-bar="share">'+pctBar(s,Math.round(s)+' % of the largest row','rel')+' <span class="muted">share of the largest row '+Math.round(s)+' %</span></td>';};
-  return '<div class="card"><h2>'+title+'</h2><span class="muted">Bar: where the vendor’s quota readings cover the row, the 5-hour quota used'+(what?' ('+what+')':'')+', the percentage written next to it; else the row’s tokens as a share of the largest row listed (lighter bar, “share of the largest row”), which says nothing about the quota. Ticks at 25, 50, 75 and 100 %.</span><div class="tblbox narrow"><table><thead><tr><th>'+title.split(' ').pop()+'</th>'+USEF.map(f=>'<th>'+f[1]+'</th>').join('')+'<th title="5-hour quota used where readings exist, else share of the largest row">Quota used, else share of the largest row<br>'+pctScale()+'</th></tr></thead><tbody>'
-   +rows.map(r=>'<tr><td class="mono">'+esc(r.key)+'</td>'+USEF.map(f=>'<td class="mono">'+nf(r[f[0]])+'</td>').join('')+bar(r)+'</tr>').join('')
-   +(rows.length?'':'<tr><td class="muted" colspan="7">'+(empty||'no data')+'</td></tr>')+'</tbody></table></div></div>';
+  return '<div class="card"><h2>'+title+'</h2><span class="muted">Bar: where the vendor’s quota readings cover the row, the 5-hour quota used'+(what?' ('+what+')':'')+', the percentage written next to it; else the row’s tokens as a share of the largest row listed (lighter bar, “share of the largest row”), which says nothing about the quota. Ticks at 25, 50, 75 and 100 %.</span><div class="tblbox narrow"><table><thead><tr><th>'+title.split(' ').pop()+'</th>'+USEF.map(f=>'<th>'+f[1]+'</th>').join('')+'<th>Sources</th><th title="5-hour quota used where readings exist, else share of the largest row">Quota used, else share of the largest row<br>'+pctScale()+'</th></tr></thead><tbody>'
+   +rows.map(r=>'<tr><td class="mono">'+esc(r.key)+'</td>'+USEF.map(f=>'<td class="mono">'+nf(r[f[0]])+'</td>').join('')+'<td class="muted">'+sourcesText(r)+'</td>'+bar(r)+'</tr>').join('')
+   +(rows.length?'':'<tr><td class="muted" colspan="8">'+(empty||'no data')+'</td></tr>')+'</tbody></table></div></div>';
 }
 /* The vendor 5-hour readings for the usage tables: per window start (as the window key, kind vendor) the window's highest reading, per day the
    day's highest 5-hour reading; null where there is none. */
@@ -1204,15 +1221,15 @@ function projectsCard(){
    +' “Last day with use” links to the session report of that day where the project has one (<span class="mono">session_reports</span>); no numbers are taken from the reports.</p></div>';
 }
 /* The order of the Token Usage cards, top to bottom (owner, 2026-11-24, PC-81): the one place to change it; a card with nothing to show is left out without a gap */
-const USAGE_ORDER=['windows','heatmap','readings','estimates','sessions','days','quota','projects','fit','tasks'];  // the one list that fixes the order of the Token Usage cards
+const USAGE_ORDER=['total','windows','heatmap','readings','estimates','sessions','days','quota','projects','fit','tasks'];  // the one list that fixes the order of the Token Usage cards
 function vUsage(){
-  const head='<div class="page"><div><h1>Token Usage</h1>'+((USE.stale||[]).length?'<div class="warnline" style="font-weight:600;margin:8px 0">STALE DATA: '+USE.stale.map(esc).join('; ')+'</div>':'')+'<span class="muted">Tokens the Workers used, counted by the proxy, for the last 90 days. 5-hour windows are the vendor’s own windows where quota readings exist, otherwise fixed blocks counted from the epoch (UTC); the label says which. The vendor’s quota percentages come from its readings, not from the proxy.</span></div>';
+  const head='<div class="page"><div><h1>Token Usage</h1>'+((USE.stale||[]).length?'<div class="warnline" style="font-weight:600;margin:8px 0">STALE DATA: '+USE.stale.map(esc).join('; ')+'</div>':'')+'<span class="muted">All the account’s usage for the last 90 days, by source: the Workers (counted by the proxy), IA (interactive sessions and sub-agents of every project, from their transcripts) and the statistics cache for days without transcripts; what no source counts is shown as the remainder of the vendor’s reading. 5-hour windows are the vendor’s own windows where quota readings exist, otherwise fixed blocks counted from the epoch (UTC); the label says which. The vendor’s quota percentages come from its readings, not from the proxy.</span></div>';
   if(!USE)return head+'<div class="card"><span class="muted">no data</span></div></div>';
   const nf=x=>x==null?'no data':x.toLocaleString('en-US');
   const tk=USE.tasks;
   const RP=USE.reports||{},HD=USE.heatmap||{},dv={},fh={},SRC=k=>k==='statistics cache'?'statistics cache (daily aggregate, no split)':k;Object.keys(HD).forEach(d=>{dv[d]=HD[d].total;});((USE.quota&&USE.quota.days)||[]).forEach(r=>{if(r.five_hour!=null)fh[r.key]=r.five_hour;});
   const hm='<div class="card"><h2>Tokens per day</h2>'+heatmap(dv,(d,n)=>(n==null?'no data on '+d+': no source covers this day':nf(n)+' tokens on '+d+Object.keys(HD[d].sources).map(k=>'\n'+SRC(k)+': '+nf(HD[d].sources[k])).join(''))+(fh[d]!=null?'\nhighest 5-hour reading '+fh[d]+' %':'')+(RP[d]?'\nsession report: '+RP[d].split('/').pop()+' (click to open)':''),'Sum of the four token counts per day (UTC) of the proxy file (Workers), the interactive transcripts (as the day rows of the sessions history) and, for days without transcripts, the statistics cache’s daily total (no split); the hover text names the sources of a day and its session report, if any (a click opens it; no numbers are taken from it). An outlined cell is a day no source covers (no data), unlike a zero day.',true,d=>RP[d]||null)+'</div>';
-  const C={windows:()=>usageTable('Usage per 5-hour window',USE.windows&&USE.windows.map(r=>Object.assign({},r,{start:r.key,key:r.key+' ('+r.kind+')'})),NOUSE,windowQuota(USE.quota),'the window’s highest reading'),heatmap:()=>hm,
+  const C={total:()=>totalCard(USE),windows:()=>usageTable('Usage per 5-hour window',USE.windows&&USE.windows.map(r=>Object.assign({},r,{start:r.key,key:r.key+' ('+r.kind+')'})),NOUSE,windowQuota(USE.quota),'the window’s highest reading'),heatmap:()=>hm,
    readings:()=>latestCard(USE.quota),estimates:()=>estimateCard(USE.estimates),sessions:()=>sessionCards(USE.sessions),days:()=>usageTable('Usage per day',USE.days,NOUSE,dayQuota(USE.quota),'the day’s highest reading'),quota:()=>quotaCard(USE.quota),
    projects:()=>projectsCard(),fit:()=>fitCard(USE.reconcile),
    tasks:()=>'<div class="card"><h2>Per task</h2><div class="tblbox narrow"><table><thead><tr><th>Task</th><th>Worker</th><th>Launched (UTC)</th><th>Proxy sum</th><th>Good-bye note</th><th>Difference</th></tr></thead><tbody>'

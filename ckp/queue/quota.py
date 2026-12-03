@@ -48,6 +48,10 @@ def collect(snapshot, history):
     history = os.path.expanduser(history)
     last = last_line(history)
     if last and all(last.get(w) == snap.get(w) for w in WINDOWS):
+        try:
+            os.utime(history)   # the run record: the history's modification time is the collector's last successful run (F-1576)
+        except OSError:
+            log.warning("history %s: run time not recorded", history)
         return False
     fd = os.open(history, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     with os.fdopen(fd, "a") as f:

@@ -6,7 +6,8 @@ import json
 import pathlib
 import sys
 
-from ckp.core import health, usage as core_usage
+from ckp.core import health, usage as core_usage, usage_account
+from ckp.queue import quota as quota_collect
 from ckp.api import cache as api_cache, context as api_context
 
 from ckp.api.result import ok
@@ -56,38 +57,53 @@ def get_usage(p, data_dir=None, projects=None, today=None):
     src = _inputs(p, data_dir)
     rep = _usage_one(p, data_dir, src)
     d = (data_dir or api_context.DATA_DIR) / (p.get("name") or p["repo"].split("/")[-1])
-    rep["sessions"] = core_usage.transcript_report(src["transcript"], rep["quota"], src["aggregate"])
-    rep["heatmap"] = core_usage.heat_days(rep.get("days"), rep["sessions"])
+    ps = list((projects or api_context.PROJECTS or {p.get("name", ""): p}).values())
+    srcs = [_inputs(q, data_dir) for q in ps]
+    now = (dt.datetime.combine(today, dt.time.max, dt.timezone.utc) if today else dt.datetime.now(dt.timezone.utc)).timestamp()
+    acc = usage_inputs.account([q.get("name") or q["repo"].split("/")[-1] for q in ps], data_dir or api_context.DATA_DIR, api_context.QUEUE_ROOT,
+                               quota_collect.DEFAULT_SNAPSHOT)
+    view = usage_account.build(acc["proxy"], acc["quota"], acc["transcripts"], acc["aggregates"], now)
+    all_t, all_a = usage_inputs._merge(*acc["transcripts"]), usage_inputs._merge(*acc["aggregates"])
+    if acc["proxy"] is not None or acc["quota"] is not None or acc["transcripts"]:   # nothing anywhere: "no data", not empty tables
+        rep.update(windows=view["windows"], days=view["days"], quota=view["quota"])   # the account's rows, not one project's (owner, 2026-12-03, F-1576)
+    rep["account"] = dict(now=view["now"], calibration=view["calibration"], slices=view["slices"],
+                          collector=usage_account.collector_status(acc["snapshot"], acc["quota_ran_at"], now))
+    rep["sessions"] = core_usage.transcript_report(all_t, rep["quota"], all_a)
+    rep["heatmap"] = core_usage.heat_days(view["proxy_days"], rep["sessions"])
     rep["reports"] = _reports(p)  # the days of the selected project's session reports, for the heatmap's hover text (PC-79)
     try:  # the plan start and the weak threshold live with the card settings (Settings > Module cards > Quota estimates)
         qs = json.loads(api_context._read_text(d / "cockpit-settings.json") or "{}")
     except ValueError:
         qs = {}
-    rep["estimates"] = core_usage.quota_estimates(src["quota"], src["proxy"], src["transcript"], qs if isinstance(qs, dict) else {})
-    ps = list((projects or api_context.PROJECTS or {p.get("name", ""): p}).values())
-    srcs = [_inputs(q, data_dir) for q in ps]
+    rep["estimates"] = core_usage.quota_estimates(acc["quota"], acc["proxy"], all_t, qs if isinstance(qs, dict) else {})
     rep["monthly"] = core_usage.monthly_by_project(
         [dict(name=q.get("name") or q["repo"].split("/")[-1], dir=pathlib.Path(q["git"]).name if q.get("git") else q.get("name") or q["repo"].split("/")[-1],
               sources=q.get("transcript_sources"), start=q.get("start_month"), usage=s["proxy"], plog=s["plog"], reports=_reports(q))
          for q, s in zip(ps, srcs)],
         [s["transcript"] for s in srcs], [s["aggregate"] for s in srcs],
         today or dt.datetime.now(dt.timezone.utc).date())
-    rep["stale"] = _stale(p, src, data_dir, today)
+    rep["stale"] = _stale(p, src, view, acc, now, data_dir, today)
     rep["reconcile"] = _reconcile_card(d, p.get("stats_cache"), api_context.QUEUE_ROOT)
     return rep
 
 
-def _stale(p, src, data_dir=None, today=None):
+def _stale(p, src, view, acc, now, data_dir=None, today=None):
     """What the page cannot vouch for, as sentences the page shows at its top (owner, F-1576: current at all times, or plainly stale and since when):
-    an input older than 24 hours (the policy's generalized check, ckp.core.health) and what the queue wrote that no registered project counts
-    (usage_inputs.attribution_gaps). [] when the page is current. `today` (tests) fixes the clock and skips the file ages."""
+    the page's newest row against the newest quota reading, Worker request and interactive message; the collector's and the transcript job's own
+    runs; an input older than 24 hours (ckp.core.health); what the queue wrote that no registered project counts. [] when the page is current.
+    `today` (tests) fixes the clock and skips the run times and file ages."""
     name = p.get("name") or p["repo"].split("/")[-1]
-    now = dt.datetime.combine(today, dt.time(), dt.timezone.utc) if today else dt.datetime.now(dt.timezone.utc)
     home = data_dir or api_context.DATA_DIR
+    nowdt = dt.datetime.fromtimestamp(now, dt.timezone.utc)
     try:
-        ages = {} if today else usage_inputs.inputs_age_h(usage_inputs.mtimes(name, home, api_context.QUEUE_ROOT), now.timestamp())
-        out = [g["what"] + ("" if g["age_h"] is None else f" ({g['age_h']:g} h)") for g in health.input_staleness(name, dict(src, ages=ages), now, 24)]
-        return out + usage_inputs.attribution_gaps(api_context.QUEUE_ROOT, home, now)
+        out = usage_account.lag_gaps(view, acc["quota"], acc["proxy"], acc["transcripts"])
+        if not today:
+            out += usage_account.collector_status(acc["snapshot"], acc["quota_ran_at"], now)["stale"] if acc["quota"] is not None else []
+            out += usage_account.transcript_gap(None, acc["transcripts_ran_at"], now) if acc["transcripts"] else []
+            ages = usage_inputs.inputs_age_h(usage_inputs.mtimes(name, home, api_context.QUEUE_ROOT), now)
+            out += [g["what"] + ("" if g["age_h"] is None else f" ({g['age_h']:g} h)")
+                    for g in health.input_staleness(name, dict(src, ages=ages), nowdt, 24)]
+        return out + usage_inputs.attribution_gaps(api_context.QUEUE_ROOT, home, nowdt)
     except Exception:  # the warning must never take the page down
         log.exception("staleness check failed")
         return []

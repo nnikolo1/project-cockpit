@@ -72,7 +72,6 @@ def test_the_page_says_when_it_is_stale(tmp_path, monkeypatch):
     cutover_setup(data, root)
     monkeypatch.setattr(context, "QUEUE_ROOT", root)
     p = dict(name="alpha", repo="o/alpha")
-    src = U.load("alpha", data, root)
-    assert usage._stale(p, src, data, NOW.date()) == []
+    assert usage.get_usage(p, data, {"alpha": p}, NOW.date())["stale"] == []
     write(data / "projects.json", json.dumps([dict(name="alpha", repo="o/alpha", short="ZZ")]))
-    assert any("not in the registry" in s for s in usage._stale(p, src, data, NOW.date()))
+    assert any("not in the registry" in s for s in usage.get_usage(p, data, {"alpha": p}, NOW.date())["stale"])
