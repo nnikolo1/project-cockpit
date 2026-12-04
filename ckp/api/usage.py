@@ -49,7 +49,8 @@ def _reports(p):
     return core_usage.report_links(names, p["repo"], p["session_reports"])
 
 
-REFRESH_AFTER_S = 180     # the transcripts older than this are collected again on a read (owner, 2026-12-04, F-1576); the job stays the backstop
+WINDOW_DAYS = 7
+REFRESH_AFTER_S =180     # the transcripts older than this are collected again on a read (owner, 2026-12-04, F-1576); the job stays the backstop
 REFRESH_WAIT_S = 2.0      # a read waits this long for the collection and serves what it has when it takes longer
 _refresh = dict(lock=threading.Lock(), thread=None)
 
@@ -118,6 +119,11 @@ def get_usage(p, data_dir=None, projects=None, today=None):
     except ValueError:
         qs = {}
     rep["estimates"] = core_usage.quota_estimates(acc["quota"], acc["proxy"], all_t, qs if isinstance(qs, dict) else {})
+    cut = now - WINDOW_DAYS * 86400   # the 5-hour windows listed are those of the last 7 days (owner, 2026-12-04, F-1624)
+    rep["windows"] = [w for w in rep.get("windows") or [] if core_usage._epoch(w["key"].replace(" ", "T") + ":00Z") >= cut]
+    if (rep["estimates"] or {}).get("five_hour"):
+        f = rep["estimates"]["five_hour"]
+        f["rows"] = [r for r in f["rows"] if core_usage._epoch(r["start"]) >= cut]
     rep["monthly"] = core_usage.monthly_by_project(
         [dict(name=q.get("name") or q["repo"].split("/")[-1], dir=pathlib.Path(q["git"]).name if q.get("git") else q.get("name") or q["repo"].split("/")[-1],
               sources=q.get("transcript_sources"), start=q.get("start_month"), usage=s["proxy"], plog=s["plog"], reports=_reports(q))

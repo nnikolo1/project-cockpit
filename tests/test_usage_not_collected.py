@@ -118,3 +118,20 @@ def test_a_failing_collector_does_not_break_the_read_and_frees_the_lock(tmp_path
     assert usage.refresh_transcripts(ps, tmp_path, run=boom) is True
     usage._refresh["thread"].join(5)
     assert not usage._refresh["lock"].locked()
+
+
+def test_five_hour_windows_listed_are_the_last_seven_days_only(tmp_path):
+    """The 5-hour tables list only the windows of the last 7 days (owner, 2026-12-04, F-1624); the day tables keep their span."""
+    import datetime as dt
+    import json
+    from ckp.api import usage as api
+    now = dt.datetime.now(dt.timezone.utc)
+    lines = [json.dumps(dict(ts=(now - dt.timedelta(days=n)).strftime("%Y-%m-%dT%H:%M:%SZ"), model="m", input_tokens=5, output_tokens=5,
+                             cache_creation_input_tokens=0, cache_read_input_tokens=0)) for n in (1, 3, 20, 40)]
+    d = tmp_path / "proj"
+    d.mkdir()
+    (d / "transcript-usage.jsonl").write_text("\n".join(lines) + "\n")
+    p = dict(name="proj", repo="o/proj")
+    rep = api.get_usage(p, tmp_path, {"proj": p})
+    cut = (now - dt.timedelta(days=api.WINDOW_DAYS + 1)).strftime("%Y-%m-%d")
+    assert rep["windows"] and all(w["key"][:10] >= cut for w in rep["windows"])
