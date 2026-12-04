@@ -162,11 +162,11 @@ def test_a_job_not_loaded_after_the_reload_is_a_failure(env):
 
 def test_an_unknown_name_is_refused(env, capsys):
     a = Launchd(env["tmp"])
-    for name in ("backup", "dispatcher", "viewer", ""):
+    for name in ("dispatcher", "viewer", ""):
         r = run(name, env, a)
-        assert not r["ok"] and "unknown job" in r["error"] and "quota, token-inputs" in r["error"]
+        assert not r["ok"] and "unknown job" in r["error"] and "quota, token-inputs, backup" in r["error"]
     assert a.calls == [] and env["job"].read_bytes() == env["old"] and not env["log"].exists()
-    a2 = cli.build_parser().parse_args(["jobs", "apply", "backup", "--apply"])
+    a2 = cli.build_parser().parse_args(["jobs", "apply", "viewer", "--apply"])
     assert cli.cmd_jobs_apply(a2, adapter=a) == 1 and "unknown job" in json.loads(capsys.readouterr().out)["error"]
 
 
@@ -235,3 +235,33 @@ def test_the_launchctl_adapter():
     assert a.reload("x", "/f.plist") == (True, "x restarted")
     assert seen[2:] == [["launchctl", "bootout", "gui/501/x"], ["launchctl", "bootstrap", "gui/501", "/f.plist"]]
     assert a.agents_dir().name == "LaunchAgents"
+
+
+class Backups(Launchd):
+    """The adapter for the backup job: its file has a calendar interval, not a StartInterval."""
+    def reload(self, label, file):
+        self.calls.append((label, str(file)))
+        self.up.add(label)
+        return True, f"{label} loaded"
+
+
+def test_the_backup_job_is_rendered_and_installed_with_the_drive_given_once(env):
+    """The daily backup job is a job of this tool (it was only ever rendered by a render run with --drive, which was never made)."""
+    label = "com.project-cockpit.backup"
+    f = env["tmp"] / "LaunchAgents" / f"{label}.plist"
+    kw = dict(cockpit_dir=str(env["cp"]), python="/usr/bin/python3")
+    refused = jobs.apply("backup", True, adapter=Backups(env["tmp"]), action_log=env["log"], now=NOW, **kw)
+    assert not refused["ok"] and "--drive" in refused["error"] and not f.exists()
+    a = Backups(env["tmp"])
+    dry = jobs.apply("backup", adapter=a, drive="/d/My Drive", **kw)
+    assert dry["ok"] and not dry["data"]["applied"] and not f.exists() and a.calls == []
+    r = jobs.apply("backup", True, adapter=a, action_log=env["log"], now=NOW, drive="/d/My Drive", **kw)
+    assert r["ok"] and r["data"]["loaded"] and label in a.up and f.exists()
+    job = plistlib.loads(f.read_bytes())
+    assert job["Label"] == label and job["StartCalendarInterval"] == {"Hour": 3, "Minute": 30}
+    args = job["ProgramArguments"]
+    assert args[:8] == ["/usr/bin/python3", "-m", "ckp", "heartbeat", "run", "--job", "backup", "--"]
+    assert args[args.index("--drive") + 1] == "/d/My Drive" and args[args.index("--projects-file") + 1] == str(env["tmp"] / "home" / "projects.json")
+    assert args[args.index("--queue-settings") + 1] == str(env["tmp"] / "home" / "task-queue" / "dispatcher-settings.json")
+    again = jobs.apply("backup", adapter=a)   # the Drive folder and the time come from the installed file
+    assert again["ok"] and again["data"]["diff"] == ""

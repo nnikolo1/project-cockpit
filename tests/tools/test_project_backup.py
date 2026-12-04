@@ -221,3 +221,25 @@ def test_the_daily_job_refuses_unusable_settings_and_mixed_arguments(tmp_path):
 def test_the_script_runs_from_the_command_line(tmp_path):
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "project_backup.py"), "--help"], capture_output=True, text=True)
     assert r.returncode == 0 and "--drive" in r.stdout
+
+
+def test_the_current_projects_file_a_bare_list_is_read_and_is_the_default_path(tmp_path):
+    """The Cockpit's projects file today: a bare list of {name, repo, repo_dir, short, first}; found at <data dir>/projects.json."""
+    argv, paths = setup(tmp_path)
+    (tmp_path / "data" / "projects.json").write_text(json.dumps([dict(name="other", repo="someone/other", repo_dir="/r/other", short="OT"),
+                                                                 dict(name="demo", repo="someone/demo", repo_dir=str(tmp_path / "clone"), short="DM", first=1)]))
+    i = argv.index("--projects-file")
+    del argv[i:i + 2]   # no --projects-file: the default path under --data-dir
+    assert B.main(argv, now=NOW) == 0   # the project marked `first` is the default; `--project demo` is given anyway
+    st = status(paths)
+    assert st["ok"] and "files/projects.json" in names(st["archive"])
+    projects, default = B.read_projects([dict(name="a", repo="o/a"), dict(name="b", repo="o/b", first=1)])
+    assert default == "b" and [p["name"] for p in projects] == ["a", "b"]
+    assert B.read_projects([dict(name="a", repo="o/a", repo_dir="/r/a")])[0][0]["git"] == "/r/a"   # repo_dir is the clone: nothing in it is packed
+    assert B.read_projects(dict(default="b", projects=[dict(name="a", repo="o/a"), dict(name="b", repo="o/b")]))[1] == "b"   # the older format
+    try:
+        B.read_projects([])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an empty list is refused")

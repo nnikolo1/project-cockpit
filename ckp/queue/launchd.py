@@ -170,6 +170,10 @@ def token_inputs_plist(projects_file, log_file, cockpit_dir=COCKPIT_DIR, python=
 BACKUP_HOUR, BACKUP_MINUTE = 3, 30   # local time: a quiet hour; launchd runs a firing missed in sleep at the next wake
 
 
+def backup_label(env=PRODUCTION):
+    return f"{PREFIX}.backup" if env == PRODUCTION else f"{PREFIX}.{env}.backup"
+
+
 def backup_plist(drive, settings, projects_file, log_file, cockpit_dir=COCKPIT_DIR, python="python3", env=PRODUCTION, hour=BACKUP_HOUR,
                  minute=BACKUP_MINUTE, transcripts_dir="~/.claude/projects"):
     """The daily backup to Drive (tools/project_backup.py) of every project the queue's settings list, under the heartbeat wrapper (job
@@ -179,7 +183,7 @@ def backup_plist(drive, settings, projects_file, log_file, cockpit_dir=COCKPIT_D
         raise ValueError(f"backup time {hour}:{minute:02d} is not a time of day")
     backup = [str(python), str(pathlib.Path(cockpit_dir) / "tools" / "project_backup.py"), "--drive", str(drive), "--queue-settings", str(settings),
               "--projects-file", str(projects_file), "--transcripts-dir", os.path.expanduser(transcripts_dir)]
-    return dict(Label=f"{PREFIX}.backup" if env == PRODUCTION else f"{PREFIX}.{env}.backup",
+    return dict(Label=backup_label(env),
                 ProgramArguments=[str(python), "-m", "ckp", "heartbeat", "run", "--job", "backup", "--", *backup],
                 StartCalendarInterval=dict(Hour=hour, Minute=minute), WorkingDirectory=str(cockpit_dir), EnvironmentVariables=_env(cockpit_dir, env),
                 StandardOutPath=str(log_file), StandardErrorPath=str(log_file))
