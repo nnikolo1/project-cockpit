@@ -82,6 +82,10 @@ A database table is introduced only if there is a business case for it (owner, 2
 
 Every question to the Owner and every request for permission is clearly highlighted as such: it stands in its own line that begins with the word **Question:** or **Permission needed:**, names exactly what is asked and, where there are options, lists them. A question or a request for permission is never hidden in a statement of intent or an offer ("I'd do X unless you say otherwise", "if you want Y, say so"): what the assistant has decided it states and does; what it needs the Owner for it asks, marked. Vagueness in such a statement is a gross violation (owner, 2026-12-02).
 
+## The Interactive Agent changes settings to achieve a task's goals (owner, 2026-12-04, constitutional amendment; all projects)
+
+The Interactive Agent is free to change any settings in order to achieve the goals of a task, unless the change requires a privilege escalation, costs, or a change of an ERM (owner, 2026-12-04). Such a change is made through the settings tool, logged with its before and after and the instruction it serves, and reported in the same turn. A change that escalates a privilege (identities, access, permissions, credentials), that spends or commits money, or that changes the ERM (the data model, DDL, migrations, deletions of data) still needs the Owner's explicit approval on the task. The constitution and the instruction files still change only on the Owner's explicit instruction. This amends "Some changes always need the Owner's approval" (2026-11-30) for configuration.
+
 ## Design stance: a tool like git, for several repositories (owner, 2026-11-25)
 
 In every design discussion for the Project cockpit, think of it as a tool similar to git: a tool in its own right that is used as part of the tooling of other projects and must support several code repositories of the same owner at once (owner, 2026-11-25, standing rule). A design that assumes one project, or the Cockpit's own repository as the only case, is corrected before it is proposed: where data lives, what a setting applies to, what a command or an API takes, and what a view shows are all stated per project, with the single-project setup as the special case.
@@ -183,7 +187,7 @@ Any helper script the assistant creates ad hoc becomes part of the git repositor
 
 These changes are always approved by the Owner, explicitly and on the task, before they are merged, applied or deployed: no agent, Worker or automation approves them, whatever the project:
 - DDL: any change to the structure of a table (columns, constraints), a new or dropped table, and the migration code that carries it; indexes, triggers and views are decided without supervision (scope amendment, owner, 2026-11-20, which stands, owner, 2026-11-30), provided a trigger or view does not change what the data means;
-- configuration: settings and configuration files, of the Cockpit, of its jobs and of the hosting service, and of the assistant;
+- configuration that requires a privilege escalation or costs money (every other setting is the Interactive Agent's to change, see "The Interactive Agent changes settings to achieve a task's goals", owner, 2026-12-04, which amends this bullet);
 - the constitution, the instruction files (`CLAUDE.md`) and the other policy documents (ADRs, owner defaults, specifications).
 
 The Interactive Agent changes them only on the Owner's explicit instruction. How the rule is policed, and which paths count as configuration or policy, is for the policy harness and the merge checklist (a deterministic check of a diff), not for this text (owner, 2026-11-30).

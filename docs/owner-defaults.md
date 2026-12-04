@@ -116,9 +116,13 @@ Every turn ends in a way that makes it abundantly clear whether the assistant is
 Never apply a label that the owner has not proposed himself: not a new label, not an existing one the owner did not name for that purpose (owner, 2026-11-25, standing rule; applies to all projects at all times). Occasion: the assistant had applied the label `interactive-only` on its own initiative; it was removed and can no longer be set.
 
 
-## Some changes always need the owner's approval (constitutional, owner, 2026-11-30)
+## Some changes always need the owner's approval (constitutional, owner, 2026-11-30; amended 2026-12-04)
 
-Default for every project (the full text is in the constitution, section "Some changes always need the Owner's approval"): DDL (any change to the structure of a table, a new or dropped table, and the migration that carries it; indexes, triggers and views are exempt as long as they do not change what the data means), configuration (settings and configuration files of the project, its jobs, the hosting service and the assistant), the constitution, the instruction files and the other policy documents are always approved by the owner, explicitly and on the task, before they are merged, applied or deployed; no agent, Worker or automation approves them. The assistant changes them only on the owner's explicit instruction. How it is policed is for the project's policy harness and merge checklist.
+Default for every project (the full text is in the constitution, section "Some changes always need the Owner's approval"): DDL (any change to the structure of a table, a new or dropped table, and the migration that carries it; indexes, triggers and views are exempt as long as they do not change what the data means), configuration that requires a privilege escalation or costs money, the constitution, the instruction files and the other policy documents are always approved by the owner, explicitly and on the task, before they are merged, applied or deployed; no agent, Worker or automation approves them. The assistant changes them only on the owner's explicit instruction. Every other setting is the Interactive Agent's to change (next section). How it is policed is for the project's policy harness and merge checklist.
+
+## The Interactive Agent changes settings to achieve a task's goals (constitutional amendment, owner, 2026-12-04; all projects)
+
+Default for every project (the full text is in the constitution): the Interactive Agent is free to change any settings in order to achieve the goals of a task, unless the change requires a privilege escalation, costs, or a change of an ERM; the change goes through the settings tool, is logged with its before and after and the instruction it serves, and is reported in the same turn (owner, 2026-12-04: "IA is free to change any settings in order to achieve the goals of a task unless these require privileges escalation, costs or change of a ERM"; "applies to all projects").
 
 ## No underground scripts (standing rule, owner, 2026-11-27)
 
