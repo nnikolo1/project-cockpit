@@ -227,26 +227,38 @@ def transcript_folders(todo, data_dir, transcripts_dir):
     return {s["name"]: [d for _, d in s["sources"]] for s in T.plan(todo, data_dir, labels, tdir, None)}
 
 
+def read_projects(data):
+    """The parsed projects file -> (project dicts, default name). Both formats: the Cockpit's current file, a bare list of {name, repo,
+    repo_dir, short, first} (the default is the project marked `first`, else the first; `repo_dir` is its clone), and the older
+    {"default": NAME, "projects": [...]}."""
+    if isinstance(data, list):
+        entries = [dict(e, git=e.get("git") or e.get("repo_dir")) if isinstance(e, dict) else e for e in data]
+        named = [e for e in entries if isinstance(e, dict) and e.get("name")]
+        default = next((e for e in named if e.get("first")), named[0] if named else {}).get("name")
+        data = dict(projects=entries, default=default)
+    return C.projects_from_file(data)
+
+
 def main(argv=None, now=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--drive", required=True, help="the folder the Drive desktop app syncs (its 'My Drive'); project_cockpits/ is made in it")
     ap.add_argument("--project", help="project name (default: the default of the projects file)")
     ap.add_argument("--queue-settings", metavar="FILE", help="back up every project this dispatcher-settings.json lists (instead of --project)")
     ap.add_argument("--transcripts-dir", metavar="DIR", help="with --queue-settings: the coding tool's transcript folders; each project's own are mirrored")
-    ap.add_argument("--projects-file", default="~/.config/project-cockpit/projects.json", help="the Cockpit's --projects file (default: %(default)s)")
+    ap.add_argument("--projects-file", help="the Cockpit's projects file (default: <data dir>/projects.json)")
     ap.add_argument("--data-dir", default=str(C.DATA_DIR), help="the Cockpit's data folder (default: %(default)s)")
     ap.add_argument("--cache-dir", help="the Cockpit's --cache-dir (default: <data dir>/cache)")
     ap.add_argument("--transcripts", action="append", default=[], metavar="DIR",
                     help="a folder of the coding tool's session transcripts of this project, mirrored and backed up (repeatable)")
     a = ap.parse_args(argv)
     now = now or dt.datetime.now(dt.timezone.utc)
-    pf = pathlib.Path(a.projects_file).expanduser()
+    pf = pathlib.Path(a.projects_file or pathlib.Path(a.data_dir).expanduser() / "projects.json").expanduser()
     try:
         if a.queue_settings and (a.project or a.transcripts):
             raise ValueError("--queue-settings backs up every listed project: no --project or --transcripts with it (use --transcripts-dir)")
         if a.transcripts_dir and not a.queue_settings:
             raise ValueError("--transcripts-dir goes with --queue-settings (one project: --transcripts)")
-        projects, default = C.projects_from_file(json.loads(pf.read_text()))
+        projects, default = read_projects(json.loads(pf.read_text()))
         if a.queue_settings:
             todo = listed_projects(json.loads(pathlib.Path(a.queue_settings).expanduser().read_text()), projects)
         else:

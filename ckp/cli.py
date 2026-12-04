@@ -26,7 +26,7 @@
     ckp queue image rebuild [--rollback] [--data-root DIR] [--apply --by owner|interactive [--ref F-n]] [--action-log F]   (PC-189)
     ckp settings show [--scope S --name N] | get KEY | set KEY VALUE --by owner|interactive [--ref F-n] | check   (ADR 0024)
     ckp settings check --fix --by owner|interactive [--ref F-n] [--apply]   (PC-211: a project file named after a short folded into the name's)
-    ckp jobs apply quota|token-inputs [--apply] [--cockpit-dir D --python P --projects-file F --action-log F]   (PC-175)
+    ckp jobs apply quota|token-inputs|backup [--apply] [--cockpit-dir D --python P --projects-file F --drive D --action-log F]   (PC-175)
     ckp usage ingest --db F [--data-root DIR] [--plog F ...] [--usage F ...] [--quota F ...] [--apply]   (PC-183)
     ckp cutover plan --db F [--projects P ...] [--release TAG] [--default-type T ...] [--out F] [--apply]   (PC-200)
     ckp cutover approve --plan F --digest D | rehearse --plan F [--folder D] | apply --plan F [--scheduled --at T] | rollback
@@ -401,18 +401,19 @@ def cmd_queue_image_rebuild(a, rt=None):
 def cmd_jobs_apply(a, adapter=None):
     from ckp.settings import jobs
     return _out(jobs.apply(a.name, a.apply, adapter=adapter, action_log=a.action_log, cockpit_dir=a.cockpit_dir, python=a.python,
-                           projects_file=a.projects_file))
+                           projects_file=a.projects_file, drive=a.drive))
 
 
 def _jobs_parser(sub):
     js = sub.add_parser("jobs", help="the OS jobs rendered from the settings").add_subparsers(dest="sub", required=True)
-    p = js.add_parser("apply", help="render one job (quota or token-inputs) from the settings; with --apply install it, keep the old file "
+    p = js.add_parser("apply", help="render one job (quota, token-inputs or backup) from the settings; with --apply install it, keep the old file "
                       "as <file>.bak-<date>, reload (or load) the job and log it; without, a dry run with the difference")
-    p.add_argument("name", help="quota or token-inputs")
+    p.add_argument("name", help="quota, token-inputs or backup")
     p.add_argument("--apply", action="store_true")
     p.add_argument("--cockpit-dir", help="the code folder the job starts from, when no job is installed (production: the release link)")
     p.add_argument("--python", help="the absolute python program, when no job is installed (default: the python3 on PATH)")
-    p.add_argument("--projects-file", help="token-inputs, when no job is installed: the projects file (default ~/.config/project-cockpit/projects.json)")
+    p.add_argument("--projects-file", help="token-inputs, when no job is installed: the projects file (default <data dir>/projects.json)")
+    p.add_argument("--drive", help="backup, when no job is installed: the folder the Drive desktop app syncs (a local setting, kept only in the job file)")
     p.add_argument("--action-log", help="the action log the change is written to (default: as `ckp settings set`)")
     p.set_defaults(func=cmd_jobs_apply)
 

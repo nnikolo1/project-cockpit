@@ -1,10 +1,10 @@
 """The OS jobs rendered from settings (ADR 0024: the files of the operating system are generated from the settings, never edited), and
 `ckp jobs apply NAME [--apply]` (PC-175), the one tool that installs and reloads such a job.
 
-Two jobs: `quota`, the one queue's quota collector (StartInterval from `quota_interval_minutes`; its file
+Three jobs: `quota`, the one queue's quota collector (StartInterval from `quota_interval_minutes`; its file
 <home>/task-queue/launchd/<label>.plist, PC-172), and `token-inputs`, the refresh of the token inputs (StartInterval from
-`token_inputs_interval_minutes`; its file in the user's LaunchAgents folder, where the production jobs are rendered). Any other name is
-refused; one call touches one job only.
+`token_inputs_interval_minutes`; its file in the user's LaunchAgents folder, where the production jobs are rendered), and `backup`, the daily backup to Drive (a fixed calendar time, no setting; the Drive folder is a
+local setting, given with `--drive` when no job is installed, else taken from the installed file). Any other name is refused; one call touches one job only.
 
 `apply` renders the job with the committed renderer (ckp/queue/launchd.py) from the settings; the arguments that are not settings (the
 python program, the code folder, the projects file, the log) are taken from the installed file, else from the caller. A dry run (the
@@ -35,8 +35,13 @@ log = logging.getLogger("ckp.settings")
 QUOTA = "quota_interval_minutes"
 TOKEN_INPUTS = "token_inputs_interval_minutes"
 SETTING_JOB = {QUOTA: "quota", TOKEN_INPUTS: "token-inputs"}   # the settings an OS job is rendered from, and that job
-NAMES = tuple(SETTING_JOB.values())
-DEFAULT_PROJECTS_FILE = "~/.config/project-cockpit/projects.json"   # the viewer's projects file (docs/deployment.md)
+BACKUP = "backup"
+NAMES = (*SETTING_JOB.values(), BACKUP)
+
+
+def default_projects_file():
+    """The projects file in the Cockpit's data folder: a bare list of {name, repo, repo_dir, short, first}."""
+    return layout.home() / "projects.json"
 
 
 def default_adapter():
@@ -55,7 +60,9 @@ def _queue_root():
 
 def job_label(name, env=None):
     from ckp.queue import launchd
-    return launchd.label("quota", launchd.QUEUE, _env(env)) if name == "quota" else launchd.token_inputs_label(_env(env))
+    if name == "quota":
+        return launchd.label("quota", launchd.QUEUE, _env(env))
+    return launchd.backup_label(_env(env)) if name == BACKUP else launchd.token_inputs_label(_env(env))
 
 
 def default_file(name, env=None, adapter=None):
@@ -84,7 +91,7 @@ def _arg(job, flag):
     return args[args.index(flag) + 1] if flag in args[:-1] else None
 
 
-def _render(name, old, env, config, cockpit_dir=None, python=None, projects_file=None):
+def _render(name, old, env, config, cockpit_dir=None, python=None, projects_file=None, drive=None):
     """The job `name` rendered by the committed renderer from the settings, with the installed job's other arguments (or the given ones)."""
     from ckp.queue import launchd
     cockpit_dir = cockpit_dir or (old or {}).get("WorkingDirectory")
@@ -99,8 +106,17 @@ def _render(name, old, env, config, cockpit_dir=None, python=None, projects_file
         history = old and _arg(old, "--history")
         root = pathlib.Path(history).parent if history else _queue_root()
         return launchd.quota_plist(None, queue_root=root, cockpit_dir=cockpit_dir, python=python, env=env, config=config)
-    projects_file = projects_file or (old and _arg(old, "--projects-file")) or DEFAULT_PROJECTS_FILE
-    log_file = (old or {}).get("StandardOutPath") or launchd.TOKEN_INPUTS_LOG
+    projects_file = projects_file or (old and _arg(old, "--projects-file")) or default_projects_file()
+    if name == BACKUP:
+        drive = drive or (old and _arg(old, "--drive"))
+        if not drive:
+            raise ValueError("no installed backup job to take the Drive folder from: give --drive (the folder the Drive desktop app syncs)")
+        when = (old or {}).get("StartCalendarInterval") or {}
+        return launchd.backup_plist(os.path.abspath(os.path.expanduser(drive)), launchd.queue_paths(_queue_root())["settings"],
+                                    os.path.abspath(os.path.expanduser(projects_file)),
+                                    (old or {}).get("StandardOutPath") or layout.home() / "backup.log", cockpit_dir, python, env,
+                                    when.get("Hour", launchd.BACKUP_HOUR), when.get("Minute", launchd.BACKUP_MINUTE))
+    log_file =(old or {}).get("StandardOutPath") or launchd.TOKEN_INPUTS_LOG
     return launchd.token_inputs_plist(os.path.abspath(os.path.expanduser(projects_file)), log_file, cockpit_dir, python, env, config=config)
 
 
@@ -149,8 +165,8 @@ def _loaded(adapter, label):
 
 
 def apply(name, apply=False, *, env=None, config=None, job_file=None, adapter=None, action_log=None, now=None, only_installed=False,
-          cockpit_dir=None, python=None, projects_file=None, by=None):  # noqa: A002 - the command's name
-    """Render the job `name` (quota or token-inputs) from the settings and, with `apply`, install it and reload it. A Result whose data
+          cockpit_dir=None, python=None, projects_file=None, drive=None, by=None):  # noqa: A002 - the command's name
+    """Render the job `name` (quota, token-inputs or backup) from the settings and, with `apply`, install it and reload it. A Result whose data
     holds file, label, installed, diff, before and after (the old and the new definition); applied: also backup, was_loaded, loaded,
     action (loaded or reloaded). `only_installed`: a job that is not installed is left alone (the settings change path)."""
     if name not in NAMES:
@@ -166,7 +182,7 @@ def apply(name, apply=False, *, env=None, config=None, job_file=None, adapter=No
     try:
         old_bytes = f.read_bytes() if f.exists() else None
         old = _read_job(f) if old_bytes is not None else None
-        new = _render(name, old, env, config, cockpit_dir, python, projects_file)
+        new = _render(name, old, env, config, cockpit_dir, python, projects_file, drive)
     except (OSError, ValueError) as e:
         log.error("%s job %s not rendered: %s", name, f, e)
         return service._result(False, dict(job=name, file=str(f), label=label, installed=old_bytes is not None),
