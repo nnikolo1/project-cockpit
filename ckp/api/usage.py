@@ -5,6 +5,8 @@ import importlib.util
 import json
 import pathlib
 import sys
+import threading
+import time
 
 from ckp.core import health, usage as core_usage, usage_account
 from ckp.queue import quota as quota_collect
@@ -47,7 +49,46 @@ def _reports(p):
     return core_usage.report_links(names, p["repo"], p["session_reports"])
 
 
+REFRESH_AFTER_S = 180     # the transcripts older than this are collected again on a read (owner, 2026-12-04, F-1576); the job stays the backstop
+REFRESH_WAIT_S = 2.0      # a read waits this long for the collection and serves what it has when it takes longer
+_refresh = dict(lock=threading.Lock(), thread=None)
+
+
+def refresh_transcripts(projects, data_dir, now=None, run=None):
+    """Refresh on read: when the transcript files are older than REFRESH_AFTER_S, run the existing collector (tools/token_inputs_refresh.py) in a
+    background thread, one at a time (a read that finds one running starts none), and wait up to REFRESH_WAIT_S for it. -> True when this call
+    started a collection. `run(projects, data_dir)` replaces the collector in tests."""
+    now = now if now is not None else time.time()
+    names = [q.get("name") or q["repo"].split("/")[-1] for q in projects]
+    ts = [t for t in (usage_inputs.mtimes(n, data_dir, api_context.QUEUE_ROOT)["transcript"][0] for n in names) if t is not None]
+    if ts and now - max(ts) <= REFRESH_AFTER_S:
+        return False
+    if not _refresh["lock"].acquire(blocking=False):
+        return False
+    t = None
+    try:
+        def work():
+            try:
+                log.info("transcript collection started by a read of the Token Usage tab")
+                (run or (lambda ps, d: _tool("token_inputs_refresh").refresh(ps, d)))(projects, data_dir)
+                for q in projects:   # the next read draws the fresh files
+                    api_cache.drop_cache(api_context.pk(q, "usage"))
+            except Exception:  # the page must never depend on it
+                log.exception("transcript collection failed")
+            finally:
+                _refresh["lock"].release()
+        t = _refresh["thread"] = threading.Thread(target=work, daemon=True)
+        t.start()
+    except BaseException:
+        if t is None:
+            _refresh["lock"].release()
+        raise
+    t.join(REFRESH_WAIT_S)
+    return True
+
+
 def usage_served(p):
+    refresh_transcripts(list((api_context.PROJECTS or {p.get("name", ""): p}).values()), api_context.DATA_DIR)
     return api_cache.cached(api_context.pk(p, "usage"), lambda: get_usage(p), 15, swr=True)
 
 
@@ -62,11 +103,12 @@ def get_usage(p, data_dir=None, projects=None, today=None):
     now = (dt.datetime.combine(today, dt.time.max, dt.timezone.utc) if today else dt.datetime.now(dt.timezone.utc)).timestamp()
     acc = usage_inputs.account([q.get("name") or q["repo"].split("/")[-1] for q in ps], data_dir or api_context.DATA_DIR, api_context.QUEUE_ROOT,
                                quota_collect.DEFAULT_SNAPSHOT)
-    view = usage_account.build(acc["proxy"], acc["quota"], acc["transcripts"], acc["aggregates"], now)
+    cov = {} if today else dict(ia=acc["transcripts_ran_at"] if acc["transcripts"] else now, workers=acc["workers_checked_at"])   # up to when each source was collected
+    view = usage_account.build(acc["proxy"], acc["quota"], acc["transcripts"], acc["aggregates"], now, coverage=cov)
     all_t, all_a = usage_inputs._merge(*acc["transcripts"]), usage_inputs._merge(*acc["aggregates"])
     if acc["proxy"] is not None or acc["quota"] is not None or acc["transcripts"]:   # nothing anywhere: "no data", not empty tables
         rep.update(windows=view["windows"], days=view["days"], quota=view["quota"])   # the account's rows, not one project's (owner, 2026-12-03, F-1576)
-    rep["account"] = dict(now=view["now"], calibration=view["calibration"], slices=view["slices"],
+    rep["account"] = dict(now=view["now"], calibration=view["calibration"], slices=view["slices"], coverage=view["coverage"],
                           collector=usage_account.collector_status(acc["snapshot"], acc["quota_ran_at"], now))
     rep["sessions"] = core_usage.transcript_report(all_t, rep["quota"], all_a)
     rep["heatmap"] = core_usage.heat_days(view["proxy_days"], rep["sessions"])

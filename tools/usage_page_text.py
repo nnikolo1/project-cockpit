@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 log = logging.getLogger("usage_page_text")
 PAGE = ROOT / "web" / "index.html"
 NEEDED = ("function esc(s)", "const USEF=", "const NOUSE=", "function recentRows", "const PTICKS", "function pctWidth", "function pctBar", "function pctScale",
-          "function sourcesText", "function agoText", "function totalCard", "function usageTable", "function windowQuota", "function dayQuota")
+          "function sourcesText", "function countCells", "function agoText", "function totalCard", "function usageTable", "function windowQuota", "function dayQuota")
 
 
 def page_functions(text):

@@ -205,6 +205,7 @@
   {"path": "tests/test_adaptive_workers_page.py", "module": "githubclient", "basis": "page-level test of the adaptive Worker count display on the Task Queue tab (PC-95)"},
   {"path": "tests/test_peak_averages.py", "module": "githubclient", "basis": "tests the 5-hour peak average and weekly peak of the Interactive sessions history card (PC-110)"},
   {"path": "tests/test_module_size_order.py", "module": "githubclient", "basis": "tests the order of sub-modules among their siblings by size (PC-90, logic.order_modules)"},
+  {"path": "tests/test_usage_not_collected.py", "module": "githubclient", "basis": "tests that a source not collected is shown as not collected, never as 0, and the refresh of the transcripts on read"},
   {"path": "tests/test_usage_order.py", "module": "githubclient", "basis": "tests the order of the Token Usage cards (the one list USAGE_ORDER in the page)"},
   {"path": "tests/test_usage_account.py", "module": "githubclient", "basis": "tests the account-wide Token Usage view (ckp/core/usage_account.py): rows, sources, the uncounted remainder, the lag and collector checks and the drawn top rows"},
   {"path": "tests/test_quota_estimates.py", "module": "githubclient", "basis": "tests the quota estimates per vendor window of the Token Usage page (calibration, plan period, weak and none states)"},
