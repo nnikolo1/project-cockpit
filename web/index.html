@@ -1092,10 +1092,17 @@ function pctWidth(v){v=Number(v);return v>0?Math.min(100,v):0;}
 function pctBar(v,label,cls){return '<span class="pbar'+(cls?' '+cls:'')+'" role="img" aria-label="'+esc(label)+'"><i style="width:'+pctWidth(v)+'%"></i>'+PTICKS.map(t=>'<s data-tick="'+t+'" style="left:'+t+'%"></s>').join('')+'</span>';}
 function pctScale(){return '<span class="pscale" aria-hidden="true">'+[0].concat(PTICKS).map(t=>'<span style="left:'+t+'%">'+t+(t===100?' %':'')+'</span>').join('')+'</span>';}
 /* What a row holds, by source (owner, 2026-12-03, F-1576): the sources that count, and for a window with a vendor reading the tokens no source counted. */
-function sourcesText(r){const nf=x=>x.toLocaleString('en-US'),s=r.sources||{},k=Object.keys(s);
-  let t=k.length?k.map(x=>esc(x)+' '+nf(s[x])).join(', '):'no tokens counted';
-  if(r.reading!=null)t+=' | quota reading '+r.reading+' %'+(r.uncounted_pct!=null?', not counted (CW and other devices): about '+r.uncounted_pct+' % (~'+nf(r.uncounted_tokens)+' tokens)':'');
+function sourcesText(r){const nf=x=>x.toLocaleString('en-US'),s=r.sources||{},k=Object.keys(s).filter(x=>s[x]>0),miss=Object.keys(r.missing||{}),none=r.none||[];
+  const parts=[];
+  if(k.length)parts.push(k.map(x=>esc(x)+' '+nf(s[x])).join(', '));
+  if(none.length)parts.push('none from '+none.map(esc).join(', ')+' (measured)');
+  if(miss.length)parts.push('not collected yet: '+miss.map(x=>esc(x)+(r.missing[x]?' (last collected '+esc(r.missing[x].replace('T',' ').slice(0,16))+' UTC)':' (never)')).join(', '));
+  if(!parts.length)parts.push('no tokens counted');
+  let t=parts.join('; ');
+  if(r.reading!=null)t+=' | quota reading '+r.reading+' %'+(r.uncounted_pct!=null&&!miss.length?', not counted (CW and other devices): about '+r.uncounted_pct+' % (~'+nf(r.uncounted_tokens)+' tokens)':'');
   return t;}
+/* The five count cells of a row: a row with no tokens and a source that has not been collected for it says so, never a 0 (a 0 is a measured zero). */
+function countCells(r,nf){return r.measured===false?'<td class="muted" colspan="5">not collected yet</td>':USEF.map(f=>'<td class="mono">'+nf(r[f[0]])+'</td>').join('');}
 function agoText(m){return m==null?'never':m<1?'under a minute ago':m<90?Math.round(m)+' min ago':(m/60).toFixed(1)+' h ago';}
 /* The account's total first: the vendor's newest reading and how current it is, the collector's own run, the current window by source, and the last 24 hours sliced. */
 function totalCard(U){
@@ -1104,10 +1111,11 @@ function totalCard(U){
   const slice=(t,rows)=>'<td style="vertical-align:top;padding-right:24px"><b>'+t+'</b><br>'+((rows||[]).slice(0,8).map(r=>esc(r[0])+': <span class="mono">'+nf(r[1])+'</span>').join('<br>')||'<span class="muted">none</span>')+'</td>';
   return '<div class="card"><h2>Total usage of the account</h2>'
    +'<div>Vendor reading '+(n?'(newest in the history, '+esc(n.ts.replace('T',' ').slice(0,16))+' UTC): <b>'+(n.five_hour==null?'-':n.five_hour+' %')+'</b> of the 5-hour window, <b>'+(n.seven_day==null?'-':n.seven_day+' %')+'</b> of the weekly window':'none')+'.</div>'
+   +'<div class="muted">Collected: IA (transcripts) '+agoText((a.coverage||{}).ia)+', Workers (proxy; the Dispatcher’s heartbeat) '+agoText((a.coverage||{}).workers)+'. A source not collected for a window or day is shown as “not collected yet”, never as 0.</div>'
    +'<div class="muted">Quota collector (every 3 min): last run '+agoText(c.ran_age_min)+'; last value read from the status line '+agoText(c.read_age_min)+(c.five_hour!=null?': '+c.five_hour+' % 5-hour, '+c.seven_day+' % weekly':'')+'. The history records a value only when it changes, so an old newest reading with a recent run means no change.</div>'
    +(w?'<div style="margin-top:6px">Current 5-hour window ('+esc(w.key)+' UTC): '+sourcesText(w)+'</div>':'')
    +'<div class="muted" style="margin-top:6px">The vendor’s reading is the authority for the total. The Cockpit counts the Workers (the proxy), IA (interactive sessions and their sub-agents, every project) and headless sessions; CW (Claude on the web, Cowork, other devices, the tool’s own overhead) cannot be counted: it is the remainder between the reading and the counted tokens'+(a.calibration?' (calibrated on the window that lost least to uncounted use, '+nf(a.calibration.tokens_per_percent)+' tokens per percent; the remainder is a lower bound)':' (no calibration yet)')+'.</div>'
-   +'<table style="margin-top:8px"><tr>'+slice('By source, last 24 h',a.slices&&a.slices.source)+slice('By model, last 24 h',a.slices&&a.slices.model)+slice('By project folder or Worker, last 24 h',a.slices&&a.slices.folder)+'</tr></table></div>';}
+   +'<table style="margin-top:8px"><tr>'+slice('By source, last 24 h',a.slices&&a.slices.source)+slice('By model, last 24 h',a.slices&&a.slices.model)+slice('By project folder or Worker, last 24 h',a.slices&&a.slices.folder)+'</tr></table>'+(((a.coverage||{}).ia==null||(a.coverage||{}).ia>10)?'<div class="muted">IA slice: not collected since '+agoText((a.coverage||{}).ia)+'; what came after is not in these numbers.</div>':'')+'</div>';}
 /* A usage table (per day or per 5-hour window). The bar column (owner, 2026-11-25, PC-105): where the vendor's quota readings cover the row,
    quota(r) gives {pct, label} and the bar is that percentage with the text "<label> <pct> %"; else quota(r) is null and the bar is the row's
    share of the largest row listed, a lighter fill, with the text "share of the largest row <n> %". */
@@ -1118,7 +1126,7 @@ function usageTable(title,rows,empty,quota,what){
   const bar=r=>{const v=q(r);if(v&&v.pct!=null)return '<td class="ubar" data-bar="quota">'+pctBar(v.pct,v.label+' '+v.pct+' % used')+' <span class="mono">'+esc(v.label)+' '+v.pct+' %</span></td>';
     const s=100*r.total/mx;return '<td class="ubar" data-bar="share">'+pctBar(s,Math.round(s)+' % of the largest row','rel')+' <span class="muted">share of the largest row '+Math.round(s)+' %</span></td>';};
   return '<div class="card"><h2>'+title+'</h2><span class="muted">Bar: where the vendor’s quota readings cover the row, the 5-hour quota used'+(what?' ('+what+')':'')+', the percentage written next to it; else the row’s tokens as a share of the largest row listed (lighter bar, “share of the largest row”), which says nothing about the quota. Ticks at 25, 50, 75 and 100 %.</span><div class="tblbox narrow"><table><thead><tr><th>'+title.split(' ').pop()+'</th>'+USEF.map(f=>'<th>'+f[1]+'</th>').join('')+'<th>Sources</th><th title="5-hour quota used where readings exist, else share of the largest row">Quota used, else share of the largest row<br>'+pctScale()+'</th></tr></thead><tbody>'
-   +rows.map(r=>'<tr><td class="mono">'+esc(r.key)+'</td>'+USEF.map(f=>'<td class="mono">'+nf(r[f[0]])+'</td>').join('')+'<td class="muted">'+sourcesText(r)+'</td>'+bar(r)+'</tr>').join('')
+   +rows.map(r=>'<tr><td class="mono">'+esc(r.key)+'</td>'+countCells(r,nf)+'<td class="muted">'+sourcesText(r)+'</td>'+bar(r)+'</tr>').join('')
    +(rows.length?'':'<tr><td class="muted" colspan="8">'+(empty||'no data')+'</td></tr>')+'</tbody></table></div></div>';
 }
 /* The vendor 5-hour readings for the usage tables: per window start (as the window key, kind vendor) the window's highest reading, per day the

@@ -48,6 +48,9 @@ def _json(path):
         return None
 
 
+GAP_TRANSCRIPT_MIN = 150   # the gap check runs without a viewer read: the hourly job is the cadence, two and a half hours is a missed run or two
+
+
 def account_gaps(data_dir, qroot, now):
     """What the account-wide Token Usage tab cannot vouch for (F-1576), the same comparison the page makes: its newest 5-hour row against the newest
     reading and the newest line of every source, the quota collector's own run, the transcript job's run (ckp.core.usage_account)."""
@@ -57,7 +60,7 @@ def account_gaps(data_dir, qroot, now):
     view = usage_account.build(acc["proxy"], acc["quota"], acc["transcripts"], acc["aggregates"], t)
     return (usage_account.lag_gaps(view, acc["quota"], acc["proxy"], acc["transcripts"])
             + (usage_account.collector_status(acc["snapshot"], acc["quota_ran_at"], t)["stale"] if acc["quota"] is not None else [])   # a missing input is its own gap
-            + (usage_account.transcript_gap(None, acc["transcripts_ran_at"], t) if acc["transcripts"] else []))
+            + (usage_account.transcript_gap(None, acc["transcripts_ran_at"], t, GAP_TRANSCRIPT_MIN) if acc["transcripts"] else []))
 
 
 def collect(p, data_dir, now, queue_root=None):

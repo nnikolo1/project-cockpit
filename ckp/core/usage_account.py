@@ -18,7 +18,7 @@ CALIBRATION_MIN_PCT = 5
 COLLECTOR_INTERVAL_MIN = 3                          # the quota job's StartInterval (180 s)
 COLLECTOR_STALE_MIN = 5 * COLLECTOR_INTERVAL_MIN    # a collector that has not run within five intervals is stale
 SNAPSHOT_STALE_H = 24                               # the status line's snapshot (what the collector reads) older than this is stale
-TRANSCRIPT_STALE_MIN = 30                           # transcripts are collected every few minutes; older than this the IA slice is stale
+TRANSCRIPT_STALE_MIN = 10                           # a read of the page refreshes the transcripts after 3 min (ckp.api.usage); older than this the IA slice is stale
 
 
 def _blank(**kw):
@@ -39,12 +39,17 @@ def newest_reading(quota_text):
             best = (t, rec)
     if not best:
         return None
-    f, w = best[1].get("five_hour"), best[1].get("seven_day")
+    last = {}   # a reading may carry one window only: each window's value is the newest the history has for it
+    for rec in sorted((r for r in U._json_lines(quota_text) or [] if U._epoch(r.get("ts")) is not None), key=lambda r: U._epoch(r["ts"])):
+        for k in ("five_hour", "seven_day"):
+            if U._pct(rec.get(k), "used_percentage") is not None:
+                last[k] = rec[k]
+    f, w = last.get("five_hour"), last.get("seven_day")
     return dict(ts=U._iso(best[0]), t=best[0], five_hour=U._pct(f, "used_percentage"), seven_day=U._pct(w, "used_percentage"),
                 resets_at=U._iso(f.get("resets_at") if isinstance(f, dict) else None))
 
 
-def build(proxy_text, quota_text, transcripts, aggregates, now, plog_text=None):
+def build(proxy_text, quota_text, transcripts, aggregates, now, plog_text=None, coverage=None):
     """-> dict(windows, days, quota, now, calibration, slices): the account's rows newest first, each row {key, kind, counts, sources, reading,
     counted_pct, uncounted_pct}. transcripts: [text of a transcript-usage file per project]; aggregates: [text of a statistics-cache file]."""
     base = U.usage_report(proxy_text, plog_text, lambda folder: None, quota_text)
@@ -84,9 +89,41 @@ def build(proxy_text, quota_text, transcripts, aggregates, now, plog_text=None):
         r["counted_pct"] = None if k is None or p is None else round(min(r["total"] / k, p), 1)
         r["uncounted_pct"] = None if r["counted_pct"] is None else round(p - r["counted_pct"], 1)
         r["uncounted_tokens"] = None if r["uncounted_pct"] is None else round(r["uncounted_pct"] * k)
-    return dict(windows=[v for _, v in sorted(wins.items(), reverse=True)], days=[v for _, v in sorted(days.items(), reverse=True) if v["total"]],
-                quota=base["quota"], now=newest_reading(quota_text), calibration=None if k is None else dict(tokens_per_percent=round(k)),
-                slices=slices(proxy_text, transcripts, now), proxy_days=base["days"])
+    cov, nr = coverage or {}, newest_reading(quota_text)
+    if cov and nr:
+        days.setdefault(U._utc(nr["t"], "%Y-%m-%d"), _blank(key=U._utc(nr["t"], "%Y-%m-%d")))   # the day of the newest reading is a row
+    for r in [*wins.values(), *days.values()]:
+        _coverage(r, cov, now)
+    return dict(windows=[v for _, v in sorted(wins.items(), reverse=True)], days=[v for _, v in sorted(days.items(), reverse=True) if v["total"] or v["missing"]],
+                quota=base["quota"], now=nr, calibration=None if k is None else dict(tokens_per_percent=round(k)),
+                slices=slices(proxy_text, transcripts, now), proxy_days=base["days"], coverage=_coverage_view(cov, now))
+
+
+COVERED_BY = (("ia", IA), ("workers", WORKERS))
+
+
+def _coverage(row, cov, now):
+    """Marks what a row's counts can be trusted for (owner, 2026-12-04, F-1576: a 0 must be a measured zero). `cov` {ia, workers}: the epoch up to
+    which each source was collected (None: never; absent key: not tracked). A source collected before the row opened has not counted it:
+    row["missing"] {source: ISO time of its last collection or None}; a source collected after it opened and counting nothing is a measured zero:
+    row["none"]. row["measured"] is False for a row with no tokens and a missing source: its counts are "not collected yet", not 0."""
+    k = row["key"]
+    start = U._epoch(k.replace(" ", "T") + ":00+00:00" if " " in k else k + "T00:00:00+00:00")
+    row["missing"], row["none"] = {}, []
+    for key, name in COVERED_BY:
+        if key not in cov or start is None:
+            continue
+        at = cov[key]
+        if at is None or at < start:
+            row["missing"][name] = U._iso(at)
+        elif not row["sources"].get(name):
+            row["none"].append(name)
+    row["measured"] = bool(row["total"]) or not row["missing"]
+
+
+def _coverage_view(cov, now):
+    """{source: minutes since its last collection or None} for the total card."""
+    return {k: None if cov[k] is None else round((now - cov[k]) / 60, 1) for k in cov}
 
 
 def slices(proxy_text, transcripts, now, hours=24):
@@ -150,9 +187,9 @@ def collector_status(snapshot_text, ran_at, now):
     return out
 
 
-def transcript_gap(newest_transcript_epoch, transcripts_ran_at, now):
-    """The transcript collection (the IA slice) is stale when its job has not written within TRANSCRIPT_STALE_MIN minutes."""
-    if transcripts_ran_at is None or (now - transcripts_ran_at) / 60 > TRANSCRIPT_STALE_MIN:
+def transcript_gap(newest_transcript_epoch, transcripts_ran_at, now, limit_min=TRANSCRIPT_STALE_MIN):
+    """The transcript collection (the IA slice) is stale when it has not written within `limit_min` minutes."""
+    if transcripts_ran_at is None or (now - transcripts_ran_at) / 60 > limit_min:
         age = "never" if transcripts_ran_at is None else f"{(now - transcripts_ran_at) / 60:.0f} min ago"
-        return [f"the IA slice (interactive transcripts) was last collected {age} (limit {TRANSCRIPT_STALE_MIN} min)"]
+        return [f"the IA slice (interactive transcripts) was last collected {age} (limit {limit_min:g} min)"]
     return []

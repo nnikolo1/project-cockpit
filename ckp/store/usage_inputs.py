@@ -201,6 +201,19 @@ def attribution_gaps(queue_root, data_dir, now, window_h=24):
     return out
 
 
+def _newest_time(path, tail=65536):
+    """The epoch of the newest `time` among the last `tail` bytes of the processing log (it gets a heartbeat line every few minutes), or None."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - tail))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    ts = [t for rec in _json_lines(text) or [] for t in [_epoch(rec.get("time"))] if t is not None]
+    return max(ts, default=None)
+
+
 def account(names, data_dir=None, queue_root=None, snapshot=None):
     """The inputs of the whole account, whichever project: the queue's proxy lines and quota readings united with every project's own files,
     the transcript and statistics-cache files of each project in `names` (lists), the status line's snapshot text and the times of the last runs
@@ -220,5 +233,6 @@ def account(names, data_dir=None, queue_root=None, snapshot=None):
             return None
     ran = [mtime(q["quota"])]
     out["quota_ran_at"] = max((t for t in ran if t is not None), default=None)
+    out["workers_checked_at"] = _newest_time(q["plog"]) or mtime(q["usage"])   # the Dispatcher's heartbeat line: the proxy file is current as of it
     out["transcripts_ran_at"] = max((t for t in (mtime(d / FILES["transcript"]) for d in ds) if t is not None), default=None)
     return out

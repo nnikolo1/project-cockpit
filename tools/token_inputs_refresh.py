@@ -50,6 +50,22 @@ def plan(projects, data_dir, labels, transcripts_dir, stats_cache):
     return out
 
 
+def plan_for(projects, data_dir, transcripts_dir=TRANSCRIPTS_DIR, stats_cache=STATS_CACHE):
+    """The plan over the coding tool's folders as they are now (the viewer's refresh on read uses it too, F-1576)."""
+    tdir = pathlib.Path(transcripts_dir).expanduser()
+    try:
+        labels = [x.name for x in tdir.iterdir() if x.is_dir()]
+    except OSError:
+        log.warning("no transcript folder at %s", tdir)
+        labels = []
+    return plan(projects, pathlib.Path(data_dir).expanduser(), labels, tdir, os.path.expanduser(stats_cache))
+
+
+def refresh(projects, data_dir, transcripts_dir=TRANSCRIPTS_DIR, stats_cache=STATS_CACHE):
+    """The whole refresh over `projects` (the entries of the projects file); -> the number of inputs that failed."""
+    return apply(plan_for(projects, data_dir, transcripts_dir, stats_cache))
+
+
 def apply(steps):
     """Runs the plan: first every transcript collection, then every cache import (which leaves out all the days with transcripts)."""
     failed = 0
@@ -88,13 +104,7 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         log.error("projects file unusable: %s", e)
         return 2
-    tdir = pathlib.Path(a.transcripts_dir).expanduser()
-    try:
-        labels = [x.name for x in tdir.iterdir() if x.is_dir()]
-    except OSError:
-        log.warning("no transcript folder at %s", tdir)
-        labels = []
-    steps = plan(projects, pathlib.Path(a.data_dir).expanduser(), labels, tdir, os.path.expanduser(a.stats_cache))
+    steps = plan_for(projects, a.data_dir, a.transcripts_dir, a.stats_cache)
     for s in steps:
         log.info("project %s: %d transcript folder(s) -> %s; statistics cache %s", s["name"], len(s["sources"]), s["out"] if s["sources"] else "nothing",
                  f"-> {s['cache_out']}" if s["cache"] else "not imported")
