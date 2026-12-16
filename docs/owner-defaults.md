@@ -147,3 +147,7 @@ Default for every project (the full text is in the constitution): every question
 ## Unattended continuation: a goal that is not met keeps a scheduled check running (constitutional rule, owner, 2026-12-16; all projects at all times)
 
 Default for every project (the full text is in the constitution): when the owner sets a goal that is not yet met, the assistant sets up, in the same turn, a recurring check that merges finished work, measures the goal, launches the next batch within the standing rules and ends itself at the goal; a durable scheduler is preferred to a session-only job, a session-only job is logged as a gap with its expiry, and a goal without such a check is reported as a gap.
+
+## Bug-fix work carries a bug-fix report (constitutional policy, owner, 2026-12-16; all projects)
+
+Default for every project (the full text is in the constitution): bug-fix work is accompanied by a bug-fix report with three parts: the manifestation of the problem, the cause identified, the corrective action taken; a fix without the report is unfinished and is not merged by the Interactive Agent until the report exists; where the report lives is the project's choice.
