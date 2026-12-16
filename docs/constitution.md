@@ -88,11 +88,15 @@ When the owner has set a goal that is not yet met ("don't stop until ...", a cov
 
 ## Bug-fix work carries a bug-fix report (constitutional policy, owner, 2026-12-16; all projects)
 
-Bug-fix work is accompanied by a bug-fix report describing (1) the manifestation of the problem, (2) the cause identified, (3) the corrective action taken (owner, 2026-12-16). A bug-fix task is one whose work corrects a defect; its result carries the report. A fix without the report is unfinished work: the Interactive Agent does not merge it until the report exists. Where the report lives is the project's choice.
+Bug-fix work is accompanied by a bug-fix report describing (1) the manifestation of the problem, (2) the cause identified, (3) the corrective action taken (owner, 2026-12-16). A bug-fix task is one whose work corrects a defect; its result carries the report. A fix without the report is unfinished work: the Interactive Agent does not merge it until the report exists. The report is filed in `docs/bugfix-reports/` of the respective project, one file per bug, named by date and a short slug (owner, 2026-12-16), with a README in the folder stating the template.
 
-## Every turn printed on the terminal is timestamped (constitutional setting, owner, 2026-12-16)
+## Every turn printed on the terminal is timestamped (constitutional setting, owner, 2026-12-16; all projects)
 
-Each turn the assistant prints on the terminal carries a timestamp (date and local time, to the minute) on its own first line (owner, 2026-12-16: "each turn printed on the terminal shall be timestamped").
+Each turn the assistant prints on the terminal carries a timestamp (date and local time, to the minute) on its own first line (owner, 2026-12-16: "each turn printed on the terminal shall be timestamped"; "It applies to all projects"). The assistant reads the clock with a command at the start of each turn; no hook or setting is needed.
+
+## Every turn lists all open questions and permission requests (constitutional setting, owner, 2026-12-16; all projects)
+
+Each turn the assistant prints ends with the list of all open questions and permission requests to the owner, each in its marked form (**Question:** or **Permission needed:**), so that the owner is constantly reminded (owner, 2026-12-16: "each turn of CC shall list all the open questions and permission requests ... This shall apply to all projects"). A question or request leaves the list when the owner has answered it or it has been withdrawn, and the turn says which.
 
 ## The Interactive Agent changes settings to achieve a task's goals (owner, 2026-12-04, constitutional amendment; all projects)
 

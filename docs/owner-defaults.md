@@ -150,4 +150,12 @@ Default for every project (the full text is in the constitution): when the owner
 
 ## Bug-fix work carries a bug-fix report (constitutional policy, owner, 2026-12-16; all projects)
 
-Default for every project (the full text is in the constitution): bug-fix work is accompanied by a bug-fix report with three parts: the manifestation of the problem, the cause identified, the corrective action taken; a fix without the report is unfinished and is not merged by the Interactive Agent until the report exists; where the report lives is the project's choice.
+Default for every project (the full text is in the constitution): bug-fix work is accompanied by a bug-fix report with three parts: the manifestation of the problem, the cause identified, the corrective action taken; a fix without the report is unfinished and is not merged by the Interactive Agent until the report exists; the report is filed in `docs/bugfix-reports/` of the project, one file per bug, named by date and a short slug, with a README in the folder stating the template.
+
+## Every turn printed on the terminal is timestamped (constitutional setting, owner, 2026-12-16; all projects)
+
+Default for every project (the full text is in the constitution): each turn the assistant prints on the terminal carries a timestamp (date and local time, to the minute) on its own first line, read from the clock with a command at the start of the turn.
+
+## Every turn lists all open questions and permission requests (constitutional setting, owner, 2026-12-16; all projects)
+
+Default for every project (the full text is in the constitution): each turn the assistant prints ends with the list of all open questions and permission requests to the owner, each in its marked form, so that the owner is constantly reminded; an item leaves the list when answered or withdrawn, and the turn says which.
