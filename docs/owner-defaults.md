@@ -143,3 +143,7 @@ Default for every project (the full text is in the constitution, section "A pend
 ## Questions and requests for permission are clearly marked (constitutional rule, owner, 2026-12-02; all projects at all times)
 
 Default for every project (the full text is in the constitution): every question to the Owner and every request for permission stands in its own line that begins with **Question:** or **Permission needed:**, names exactly what is asked and lists the options; it is never hidden in a statement of intent or an offer ("I'd do X unless you say otherwise"); what the assistant has decided it states and does. Vagueness in such a statement is a gross violation (owner, 2026-12-02: "A standing rule - questions and requests for permissions shall be clearly high-lighted as such. Vagueness in such statements is a gross violation"; "This is a constitutional rule").
+
+## Unattended continuation: a goal that is not met keeps a scheduled check running (constitutional rule, owner, 2026-12-16; all projects at all times)
+
+Default for every project (the full text is in the constitution): when the owner sets a goal that is not yet met, the assistant sets up, in the same turn, a recurring check that merges finished work, measures the goal, launches the next batch within the standing rules and ends itself at the goal; a durable scheduler is preferred to a session-only job, a session-only job is logged as a gap with its expiry, and a goal without such a check is reported as a gap.
