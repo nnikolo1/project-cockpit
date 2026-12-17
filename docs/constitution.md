@@ -90,6 +90,10 @@ When the owner has set a goal that is not yet met ("don't stop until ...", a cov
 
 Bug-fix work is accompanied by a bug-fix report describing (1) the manifestation of the problem, (2) the cause identified, (3) the corrective action taken (owner, 2026-12-16). A bug-fix task is one whose work corrects a defect; its result carries the report. A fix without the report is unfinished work: the Interactive Agent does not merge it until the report exists. The report is filed in `docs/bugfix-reports/` of the respective project, one file per bug, named by date and a short slug (owner, 2026-12-16), with a README in the folder stating the template.
 
+## The manual-interventions log is kept (constitutional rule, owner, 2026-12-17; all projects)
+
+When a task depends on the owner doing something by hand (a reload, a click, an install, a restart, a setting to change), or when the assistant works around a gap by hand, it records that in the project's running log, `docs/manual-interventions-log.md` (created if the project has none), in the same turn: When / Who / What / Why / Status. The Status is updated when the step gets automated; rows are never deleted. The log shows how much manual priming a project really needs before it is used more widely (owner, 2026-12-17: "what you are following now shall be a generic constitutional rule"). This is the list that "Wrinkles on the path to automation are removed" (owner, 2026-11-24) refers to.
+
 ## Every turn printed on the terminal is timestamped (constitutional setting, owner, 2026-12-16; all projects)
 
 Each turn the assistant prints on the terminal carries a timestamp (date and local time, to the minute) on its own first line (owner, 2026-12-16: "each turn printed on the terminal shall be timestamped"; "It applies to all projects"). The assistant reads the clock with a command at the start of each turn; no hook or setting is needed.

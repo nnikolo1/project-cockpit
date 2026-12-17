@@ -159,3 +159,7 @@ Default for every project (the full text is in the constitution): each turn the 
 ## Every turn lists all open questions and permission requests (constitutional setting, owner, 2026-12-16; all projects)
 
 Default for every project (the full text is in the constitution): each turn the assistant prints ends with the list of all open questions and permission requests to the owner, each in its marked form, so that the owner is constantly reminded; an item leaves the list when answered or withdrawn, and the turn says which.
+
+## The manual-interventions log is kept (constitutional rule, owner, 2026-12-17; all projects)
+
+Default for every project (the full text is in the constitution): when a task depends on the owner doing something by hand, or the assistant works around a gap by hand, it is recorded in the same turn in `docs/manual-interventions-log.md` (When / Who / What / Why / Status; Status updated when the step gets automated; rows never deleted).
